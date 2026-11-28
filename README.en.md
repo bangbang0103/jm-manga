@@ -1,13 +1,17 @@
-> Language: **English** | [中文](README.md)
-
-<h1>
-  <img src="docs/assets/icon.png" alt="JM Manga icon" width="44" align="center">
-  JM Manga
-</h1>
-
-A clean manga reader app for iOS and Android (with Windows / macOS desktop builds in Alpha), built with Flutter and connecting directly to third-party public interfaces.
-
-[Features](#features) · [Installation](#installation) · [Development](#development) · [Acknowledgements](#acknowledgements) · [License](#license)
+<div align="center">
+  <img src="docs/assets/icon.png" alt="JM Manga icon" width="88">
+  <h1>JM Manga</h1>
+  <p>A clean manga reader app for iOS and Android (with Windows / macOS desktop builds in Alpha), built with Flutter and connecting directly to third-party public interfaces.</p>
+  <p>
+    <a href="#features">Features</a> ·
+    <a href="#installation">Installation</a> ·
+    <a href="#development">Development</a> ·
+    <a href="#acknowledgements">Acknowledgements</a> ·
+    <a href="#license">License</a>
+    &nbsp;|&nbsp;
+    <strong>English</strong> / <a href="README.md">中文</a>
+  </p>
+</div>
 
 > [!IMPORTANT]
 > **Disclaimer**: This project is for personal learning and research only. It does not store or distribute any copyrighted content. All content displayed inside the app comes from third-party public interfaces, and the copyright belongs to the original authors. Please comply with your local laws and regulations. Commercial or illegal use is strictly prohibited.

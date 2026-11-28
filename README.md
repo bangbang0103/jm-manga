@@ -1,13 +1,17 @@
-> 语言：[English](README.en.md) | **中文**
-
-<h1>
-  <img src="docs/assets/icon.png" alt="JM Manga icon" width="44" align="center">
-  JM Manga
-</h1>
-
-一个简洁的 iOS / Android 漫画阅读应用（Windows / macOS 桌面端处于 Alpha 阶段），使用 Flutter 构建并直连第三方公开接口。
-
-[功能特性](#功能特性) · [安装使用](#安装使用) · [开发与文档](#开发与文档) · [致谢](#致谢) · [许可证](#许可证)
+<div align="center">
+  <img src="docs/assets/icon.png" alt="JM Manga icon" width="88">
+  <h1>JM Manga</h1>
+  <p>一个简洁的 iOS / Android 漫画阅读应用（Windows / macOS 桌面端处于 Alpha 阶段），使用 Flutter 构建并直连第三方公开接口。</p>
+  <p>
+    <a href="#功能特性">功能特性</a> ·
+    <a href="#安装使用">安装使用</a> ·
+    <a href="#开发与文档">开发与文档</a> ·
+    <a href="#致谢">致谢</a> ·
+    <a href="#许可证">许可证</a>
+    &nbsp;|&nbsp;
+    <strong>中文</strong> / <a href="README.en.md">English</a>
+  </p>
+</div>
 
 > [!IMPORTANT]
 > **免责声明**：本项目仅供个人学习和技术研究使用，不存储、不传播任何受版权保护的内容。应用内展示的所有数据均来自第三方公开接口，版权归原作者所有。请遵守当地法律法规，禁止将本项目用于任何商业或非法用途。
