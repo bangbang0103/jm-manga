@@ -9,6 +9,7 @@ import '../data/manga_repository.dart';
 import '../data/direct_manga_repository.dart';
 import '../widgets/error_placeholder.dart';
 import '../widgets/loading_indicator.dart';
+import '../widgets/zoomable_viewer.dart';
 import '../models/album.dart';
 import '../models/reading_progress.dart';
 import '../models/reader_initial_data.dart';
@@ -46,7 +47,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   Future<void>? _pendingSync;
   final List<GlobalKey> _imageKeys = [];
   final ScrollController _scrollController = ScrollController();
+  final TransformationController _scrollZoomController =
+      TransformationController();
   final ValueNotifier<int> _visibilityTick = ValueNotifier<int>(0);
+  bool _isScrollZoomed = false;
   int _lastPreloadedIndex = -1;
   int _lastPreloadedTargetWidth = 0;
   bool _visibilityCheckScheduled = false;
@@ -88,6 +92,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
     _toolbarVisible.dispose();
     _visibilityTick.dispose();
+    _scrollZoomController.dispose();
     _scrollController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -138,6 +143,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final next = _readerMode == ReaderMode.paged
         ? ReaderMode.scroll
         : ReaderMode.paged;
+    _scrollZoomController.value = Matrix4.identity();
+    _isScrollZoomed = false;
     if (next == ReaderMode.scroll) {
       _needsScrollJump = true;
       _resumeAttempts = 0;
@@ -356,6 +363,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     _pageStatePhotoId = photo.photoId;
     _visiblePages.clear();
+    _scrollZoomController.value = Matrix4.identity();
+    _isScrollZoomed = false;
     _imageKeys
       ..clear()
       ..addAll(List.generate(photo.imageUrls.length, (_) => GlobalKey()));
@@ -589,12 +598,17 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       );
     }
 
-    return GestureDetector(
-      onTap: () => _toolbarVisible.value = !_toolbarVisible.value,
-      behavior: HitTestBehavior.translucent,
-      child: Stack(
-        children: [
-          NotificationListener<ScrollNotification>(
+    return Stack(
+      children: [
+        ZoomableViewer(
+          controller: _scrollZoomController,
+          onTapUp: (_) => _toolbarVisible.value = !_toolbarVisible.value,
+          onZoomChanged: (zoomed) {
+            if (zoomed != _isScrollZoomed) {
+              setState(() => _isScrollZoomed = zoomed);
+            }
+          },
+          child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               if (notification is ScrollUpdateNotification ||
                   notification is ScrollEndNotification ||
@@ -605,6 +619,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             },
             child: ListView.builder(
               controller: _scrollController,
+              physics: _isScrollZoomed
+                  ? const NeverScrollableScrollPhysics()
+                  : const AlwaysScrollableScrollPhysics(),
               itemCount: photo.imageUrls.length,
               itemBuilder: (context, index) {
                 final url = photo.imageUrls[index];
@@ -653,9 +670,9 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
               },
             ),
           ),
-          toolbar,
-        ],
-      ),
+        ),
+        toolbar,
+      ],
     );
   }
 }

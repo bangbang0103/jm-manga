@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../widgets/loading_indicator.dart';
+import '../../widgets/zoomable_viewer.dart';
 
 /// 点击翻页模式的单页阅读视图。
 ///
 /// - PageView 每屏一页，图片 `BoxFit.contain`（横屏自然按高度适配）。
-/// - 点击左/右 30% 区域翻上一页/下一页（LTR），中间区域呼出/隐藏工具栏。
+/// - 未放大时，点击左/右 30% 区域翻上一页/下一页（LTR），中间区域呼出/隐藏工具栏。
+/// - 支持双指捏合缩放与双击定点放大/还原；放大后锁定水平翻页改为平移查看细节。
 /// - 保留左右滑动手势与长按下载。
 /// 进度页码即 image_index，由父级通过 [onPageChanged] 维护；外部页码变化
 /// （如阅读进度恢复、模式切换）通过 [targetIndex] 驱动跳页。
@@ -41,6 +43,8 @@ class _PagedReaderViewState extends State<PagedReaderView> {
   late final PageController _controller;
   late int _currentPage;
   final Map<String, int> _retryCounts = {};
+  final Map<int, TransformationController> _zoomControllers = {};
+  bool _isCurrentPageZoomed = false;
   int? _animationTarget;
 
   @override
@@ -48,6 +52,17 @@ class _PagedReaderViewState extends State<PagedReaderView> {
     super.initState();
     _currentPage = _clampPage(widget.targetIndex);
     _controller = PageController(initialPage: _currentPage);
+  }
+
+  TransformationController _zoomControllerFor(int index) {
+    return _zoomControllers.putIfAbsent(index, TransformationController.new);
+  }
+
+  void _resetZoomForPage(int index) {
+    final controller = _zoomControllers[index];
+    if (controller != null && !controller.value.isIdentity()) {
+      controller.value = Matrix4.identity();
+    }
   }
 
   /// 空章节时没有可显示页，统一按第 0 页处理（与滚动模式的空列表防御一致）。
@@ -64,15 +79,22 @@ class _PagedReaderViewState extends State<PagedReaderView> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !_controller.hasClients) return;
         if (target == _currentPage) return;
+        _resetZoomForPage(_currentPage);
         _currentPage = target;
+        _isCurrentPageZoomed = false;
         _animationTarget = null;
         _controller.jumpToPage(target);
+        setState(() {});
       });
     }
   }
 
   @override
   void dispose() {
+    for (final controller in _zoomControllers.values) {
+      controller.dispose();
+    }
+    _zoomControllers.clear();
     _controller.dispose();
     super.dispose();
   }
@@ -95,6 +117,10 @@ class _PagedReaderViewState extends State<PagedReaderView> {
   }
 
   void _handleTapUp(TapUpDetails details, double width) {
+    if (_isCurrentPageZoomed) {
+      widget.onToggleToolbar();
+      return;
+    }
     if (width <= 0) return;
     final fraction = details.localPosition.dx / width;
     if (fraction < 0.3) {
@@ -115,9 +141,22 @@ class _PagedReaderViewState extends State<PagedReaderView> {
           behavior: HitTestBehavior.opaque,
           child: PageView.builder(
             controller: _controller,
+            physics: _isCurrentPageZoomed
+                ? const NeverScrollableScrollPhysics()
+                : null,
             itemCount: widget.imageUrls.length,
             onPageChanged: (index) {
+              final previous = _currentPage;
               _currentPage = index;
+              if (previous != index) {
+                _resetZoomForPage(previous);
+              }
+              final zoomed =
+                  _zoomControllerFor(index).value.getMaxScaleOnAxis() >
+                  ZoomableViewer.zoomThreshold;
+              if (zoomed != _isCurrentPageZoomed) {
+                setState(() => _isCurrentPageZoomed = zoomed);
+              }
               // 仅在到达预期目标页时才清除动画目标，避免连续快点跨越中间页时基准丢失。
               if (_animationTarget == index) {
                 _animationTarget = null;
@@ -127,29 +166,41 @@ class _PagedReaderViewState extends State<PagedReaderView> {
             itemBuilder: (context, index) {
               final url = widget.imageUrls[index];
               final retryCount = _retryCounts[url] ?? 0;
-              return GestureDetector(
+              return ZoomableViewer(
+                key: ValueKey('paged_zoom_$index'),
+                controller: _zoomControllerFor(index),
+                tapBehavior: HitTestBehavior.translucent,
+                onZoomChanged: (zoomed) {
+                  if (index == _currentPage &&
+                      zoomed != _isCurrentPageZoomed) {
+                    setState(() => _isCurrentPageZoomed = zoomed);
+                  }
+                },
                 onLongPress: () => widget.onLongPressPage(url, index),
-                behavior: HitTestBehavior.translucent,
-                child: Image(
-                  key: ValueKey('paged_image_${url}_$retryCount'),
-                  image: widget.imageProviderFor(url),
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                  frameBuilder:
-                      (context, child, frame, wasSynchronouslyLoaded) {
-                        if (wasSynchronouslyLoaded || frame != null) {
-                          return child;
-                        }
-                        return ImagePlaceholder(message: widget.loadingMessage);
+                child: SizedBox.expand(
+                  child: Image(
+                    key: ValueKey('paged_image_${url}_$retryCount'),
+                    image: widget.imageProviderFor(url),
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                    frameBuilder:
+                        (context, child, frame, wasSynchronouslyLoaded) {
+                          if (wasSynchronouslyLoaded || frame != null) {
+                            return child;
+                          }
+                          return ImagePlaceholder(
+                            message: widget.loadingMessage,
+                          );
+                        },
+                    errorBuilder: (_, _, _) => ImageErrorPlaceholder(
+                      message: widget.failedMessage,
+                      onRetry: () {
+                        widget.onClearBackoff();
+                        setState(() {
+                          _retryCounts[url] = retryCount + 1;
+                        });
                       },
-                  errorBuilder: (_, _, _) => ImageErrorPlaceholder(
-                    message: widget.failedMessage,
-                    onRetry: () {
-                      widget.onClearBackoff();
-                      setState(() {
-                        _retryCounts[url] = retryCount + 1;
-                      });
-                    },
+                    ),
                   ),
                 ),
               );

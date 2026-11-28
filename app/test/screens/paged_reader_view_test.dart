@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:jm_manga/screens/reader/paged_reader_view.dart';
@@ -54,22 +55,22 @@ void main() {
       );
       await tester.pump();
 
-      // 右侧 30%：下一页。tap 手势在下一帧手势竞技场结算时才触发，
-      // 需要先 pump 一帧启动翻页动画，再推进动画时长。
+      // 右侧 30%：下一页。由于视图同时支持双击放大，单击需等 kDoubleTapTimeout
+      // 消歧后才触发，随后再推进 150ms 翻页动画时长。
       await tester.tapAt(const Offset(760, 300));
-      await tester.pump();
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 250));
       expect(pages, [1]);
 
       // 左侧 30%：上一页。
       await tester.tapAt(const Offset(40, 300));
-      await tester.pump();
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 250));
       expect(pages, [1, 0]);
 
       // 中间区域：呼出/隐藏工具栏，不翻页。
       await tester.tapAt(const Offset(400, 300));
-      await tester.pump();
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
       expect(toggled, isTrue);
       expect(pages, [1, 0]);
     });
@@ -81,12 +82,13 @@ void main() {
       await tester.pumpWidget(buildView(onPageChanged: pages.add));
       await tester.pump();
 
-      // 150ms 翻页动画未结束时再次点击，应以动画目标页为基准继续翻页。
+      // 首次点击经消歧后启动 150ms 翻页动画；50ms 动画进行中再次点击，
+      // 应以动画目标页为基准继续翻页。
       await tester.tapAt(const Offset(760, 300));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 60));
       await tester.tapAt(const Offset(760, 300));
-      await tester.pump();
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(pages, isNotEmpty);
@@ -153,6 +155,54 @@ void main() {
       await tester.tapAt(const Offset(400, 300));
       await tester.pump();
       expect(toggled, isTrue);
+    });
+
+    testWidgets('double tap zooms page, locks swipe, and resets on second double tap', (
+      WidgetTester tester,
+    ) async {
+      final pages = <int>[];
+      await tester.pumpWidget(buildView(onPageChanged: pages.add));
+      await tester.pump();
+
+      InteractiveViewer currentViewer() =>
+          tester.widget<InteractiveViewer>(find.byType(InteractiveViewer).first);
+
+      expect(currentViewer().transformationController!.value.getMaxScaleOnAxis(), closeTo(1.0, 1e-6));
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+
+      // 双击放大。
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        currentViewer().transformationController!.value.getMaxScaleOnAxis(),
+        greaterThan(2.0),
+      );
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).physics,
+        isA<NeverScrollableScrollPhysics>(),
+      );
+
+      // 放大状态下横向拖动不应翻页。
+      await tester.dragFrom(const Offset(500, 300), const Offset(-200, 0));
+      await tester.pump();
+      expect(pages, isEmpty);
+
+      // 再次双击还原，恢复 PageView 滑动。
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(const Offset(400, 300));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        currentViewer().transformationController!.value.getMaxScaleOnAxis(),
+        closeTo(1.0, 1e-6),
+      );
+      expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
     });
   });
 }

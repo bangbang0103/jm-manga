@@ -14,6 +14,7 @@ import '../widgets/loading_indicator.dart';
 import '../widgets/max_width_center.dart';
 import '../widgets/retryable_image.dart';
 import '../widgets/tag_chip.dart';
+import '../widgets/zoomable_viewer.dart';
 import '../providers/album_providers.dart';
 import '../providers/repository_provider.dart';
 import '../data/favorite_service.dart';
@@ -79,17 +80,17 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
         child: Stack(
           fit: StackFit.expand,
           children: [
-            InteractiveViewer(
+            ZoomableViewer(
               minScale: 0.5,
               maxScale: 4,
-              child: GestureDetector(
-                onLongPress: () => showImageDownloadSheet(
-                  dialogContext,
-                  ref,
-                  url: imageUrl,
-                  fallbackName: 'cover.jpg',
-                ),
-                behavior: HitTestBehavior.translucent,
+              tapBehavior: HitTestBehavior.translucent,
+              onLongPress: () => showImageDownloadSheet(
+                dialogContext,
+                ref,
+                url: imageUrl,
+                fallbackName: 'cover.jpg',
+              ),
+              child: SizedBox.expand(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 48),
                   child: RetryableImage(
