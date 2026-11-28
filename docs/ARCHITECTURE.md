@@ -12,13 +12,13 @@ JM Manga 是个人使用的 JM 漫画阅读应用，支持 iOS 与 Android；Win
 
 ## 版本管理
 
-根目录 `VERSION` 是应用版本源头，格式为 `x.y.z` 或 `x.y.z-prerelease`，不要包含 Flutter 的 `+<build-number>`。`app/pubspec.yaml` 使用 `<VERSION>+<build-number>` 格式，界面设置页通过 `package_info_plus` 读取；server 的 Python 包版本使用同一个 `VERSION`。修改根 `VERSION` 后运行：
+根目录 `VERSION` 是应用版本源头，格式为 `x.y.z` 或 `x.y.z-prerelease`，不要包含 Flutter 的 `+<build-number>`。`app/pubspec.yaml` 使用 `<VERSION>+<build-number>` 格式，界面设置页通过 `package_info_plus` 读取；修改根 `VERSION` 后运行：
 
 ```bash
 ./scripts/sync-version.sh
 ```
 
-该脚本会同步 Flutter 版本号、server `pyproject.toml` 和 `uv.lock` 中的本地包版本。
+该脚本会自动从语义版本号派生确定性整数 build number（`major * 10000 + minor * 100 + patch`）并更新 `app/pubspec.yaml`。
 
 ## 前端
 
@@ -27,20 +27,20 @@ JM Manga 是个人使用的 JM 漫画阅读应用，支持 iOS 与 Android；Win
 - `lib/core/`：主题等应用级基础配置。
 - `lib/data/`：repository、数据映射与业务服务（如收藏服务）。
 - `lib/models/`：数据模型。
-- `lib/network/`：网络层，包含 HTTP 代理覆盖、代理配置、错误映射，以及 `network/jm/` 子目录下的 JM 数据源 client、常量、加密、域名、图片服务与解码。
+- `lib/network/`：网络层，包含 HTTP 覆盖、error_mapper 外的 JM 数据源 client、常量、加密、域名、图片服务与解码。
 - `lib/services/`：面向远端第三方服务的封装（如 GitHub Releases 更新检测）。
 - `lib/local/`：本地 records 管理（基于 SQLite）。
 - `lib/l10n/`：本地化 ARB 与 generated 文件。
 - `lib/providers/`：Riverpod 状态，包含账号、配置、列表、同步信号、搜索历史与应用更新检测。
 - `lib/screens/`：主页面、搜索、排行榜、书架、详情、阅读器、设置、缓存、日志、代理设置、高级选项等。
-- `lib/utils/`：日志、存储、缓存清理、图片下载、收藏动作、Toast 等工具。
+- `lib/utils/`：代理配置、错误映射、日志、存储、缓存清理、图片下载、收藏动作、Toast 等工具。
 - `lib/widgets/`：通用 UI 组件。
 - `lib/router.dart`：go_router 路由配置。
 
 运行模式：
 
 - 应用固定直连 JM 数据源接口与图片服务，无后端服务器选择入口。
-- 网络层支持在 设置 > 高级选项 > 代理设置 中配置 HTTP / SOCKS5 代理。
+- 网络层支持在 设置 > 高级选项 > 代理设置 中配置 HTTP 代理（支持 CONNECT 隧道转发 HTTPS）。
 
 响应式与阅读模式：
 
@@ -55,7 +55,7 @@ JM Manga 是个人使用的 JM 漫画阅读应用，支持 iOS 与 Android；Win
 - 会话凭证保存在 `SecureStorage`。
 - SharedPreferences 保存非敏感配置（代理、日志级别、主题、语言、图片缓存 LRU 元数据等）。
 - 收藏与阅读进度保存在 SQLite。
-- 删除账号时由 `AccountSecretStore` 统一清理 password 与 session cookie，并 `invalidate` repository provider 释放内存中的旧客户端实例。
+- 删除账号时由 `AccountSecretStore` 统一清理 password、JWT token 与 session cookie，同时清理本地 SQLite 账号数据并 `invalidate` repository provider 释放内存中的旧客户端实例。
 
 ## 收藏同步
 
@@ -85,17 +85,6 @@ JM Manga 是个人使用的 JM 漫画阅读应用，支持 iOS 与 Android；Win
 - 版本比较按 semver（`major.minor.patch`）进行，忽略 Flutter build number。
 - 检测失败时自动检测静默；手动点击版本号失败时通过 `TopToast` 提示。
 - 检测到新版本后点击进入详情页，展示 release notes 并提供“立即下载”按钮跳转 GitHub Release 页面。
-
-## 自定义域名（BETA，入口已隐藏）
-
-> 该功能处于 BETA 阶段。配套的自托管加速服务已于 v0.2.5 移除，设置页入口同时隐藏；
-> 底层配置能力保留，已设置过自定义域名的用户配置仍然生效。
-
-- 用户原在 `Settings → Advanced → Custom Domain (BETA)` 中分别设置多个 API 域名与图片域名，每行一个；页面路由 `/settings/custom-domain` 保留，仅入口 ListTile 被移除。
-- 输入支持域名、`IP:port` 或完整 URL；缺失 scheme 时自动补全 `https://`。
-- 配置以 JSON 列表持久化到 `SharedPreferences`，通过 `configProvider` 注入 `JmClient`。
-- `JmClient` 按输入顺序将所有自定义域名主机排在域名列表前部，依次优先尝试；失败时按原有机制回退到自动更新或内置域名。
-- 自定义域名可指定 `http` 与非标准端口，`JmImageService` 在回退到内置图片 CDN 时会切回 `https`。
 
 ## 图片与缓存
 

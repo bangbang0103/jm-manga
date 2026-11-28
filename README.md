@@ -17,7 +17,7 @@
 - 阅读进度记忆
 - 图片缓存 LRU 容量限制与智能清理
 - 缓存统计与一键清理界面
-- HTTP / SOCKS5 代理支持
+- HTTP 代理支持
 - 日志等级与诊断工具
 
 ## 安装
@@ -59,7 +59,7 @@ iOS 包为**未签名 IPA**，在非越狱设备上安装前需要先签名。
 安装到 iOS 模拟器：
 
 ```bash
-git clone https://github.com/QPH-Coding/jm-manga
+git clone https://github.com/bangbang0103/jm-manga
 cd app
 flutter pub get
 flutter build ios --simulator

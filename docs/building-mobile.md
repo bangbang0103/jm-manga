@@ -11,8 +11,10 @@
 # 移动端全量：Android APK + iOS 未签名 IPA
 ./scripts/release.sh mobile
 
-# Android APK
+# Android APK（默认全架构；也支持传参 arm64 / armeabi-v7a / x86_64 / split）
 ./scripts/release.sh apk
+./scripts/release.sh apk arm64
+./scripts/release.sh apk split
 
 # iOS 未签名 IPA
 ./scripts/release.sh ios
@@ -55,10 +57,13 @@ flutter build apk --release
 
 构建产物默认位于 `app/build/app/outputs/flutter-apk/app-release.apk`。
 
-使用仓库脚本：
+使用仓库脚本（支持通过位置参数、`--abi` 或 `ANDROID_ABI` 指定 `universal`、`arm64`、`armeabi-v7a`、`x86_64` 或 `split`）：
 
 ```bash
-./scripts/release.sh apk
+./scripts/release.sh apk                # 默认全架构 fat APK
+./scripts/release.sh apk arm64          # 仅 arm64-v8a（体积显著更小）
+./scripts/release.sh apk armeabi-v7a    # 仅 armeabi-v7a
+./scripts/release.sh apk split          # 分别产出 3 个单架构 APK
 ```
 
 ## iOS

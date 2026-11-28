@@ -13,4 +13,4 @@ flutter test
 flutter run
 ```
 
-Release and build scripts are located at `../scripts/release.sh`, `../scripts/build-flutter.sh` and `../scripts/package-server.sh`.
+Release, build, and test scripts are located at `../scripts/release.sh`, `../scripts/build-flutter.sh`, `../scripts/sync-version.sh`, and `../scripts/test-flutter.sh`.

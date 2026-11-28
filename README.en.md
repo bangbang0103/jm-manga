@@ -17,7 +17,7 @@ A simple manga reader app for iOS and Android, with Windows / macOS desktop buil
 - Reading progress persistence
 - Image cache with LRU eviction and smart cleanup
 - Cache inspection and cleanup UI
-- HTTP / SOCKS5 proxy support
+- HTTP proxy support
 - Log level and diagnostics tools
 
 ## Installation
@@ -59,7 +59,7 @@ If you prefer to build the iOS app yourself, you need macOS with Xcode and Flutt
 For iOS Simulator:
 
 ```bash
-git clone https://github.com/QPH-Coding/jm-manga
+git clone https://github.com/bangbang0103/jm-manga
 cd app
 flutter pub get
 flutter build ios --simulator

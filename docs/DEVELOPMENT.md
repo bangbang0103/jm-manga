@@ -13,12 +13,10 @@ app/
     network/                 网络层
       jm/                    JM 数据源 client、常量、加密、图片服务
       http_overrides*.dart   平台 HTTP 覆盖
-      proxy_config*.dart     代理配置
-      error_mapper.dart      错误映射
     providers/               Riverpod 状态管理
     screens/                 页面
     services/                面向远端第三方服务的封装
-    utils/                   日志、存储、缓存清理、图片下载等工具
+    utils/                   代理配置、错误映射、日志、存储、缓存清理、图片下载等工具
     widgets/                 通用 UI 组件
   test/                      Flutter 测试（目录与 lib/ 对应）
   assets/                    App 图标、字体等资源
@@ -62,7 +60,7 @@ flutter run
 ./scripts/sync-version.sh
 ```
 
-该脚本会同步 `app/pubspec.yaml` 的版本号（保留 `+<build-number>`）。
+该脚本会自动从语义版本号计算 build number 并更新 `app/pubspec.yaml`。
 
 ## 代码检查
 
@@ -84,7 +82,7 @@ flutter analyze --fatal-infos
 ```bash
 ./scripts/release.sh all       # 移动端（Android APK + iOS 未签名 IPA）
 ./scripts/release.sh mobile    # 同上
-./scripts/release.sh apk       # Android APK
+./scripts/release.sh apk            # Android APK（默认全架构；可追加 arm64 / armeabi-v7a / x86_64 / split）
 ./scripts/release.sh ios       # iOS app，要求 macOS + Xcode
 ./scripts/release.sh desktop   # 当前主机的桌面包（macOS zip / Windows zip）
 ```

@@ -54,8 +54,7 @@ VERSION            应用版本源头
 - `jm/jm_image_service.dart` — 图片请求、重试、并发控制。
 - `jm/jm_image_decoder.dart` — 图片解码（isolate）。
 - `jm/jm_models.dart` — JM 接口原始 JSON 模型。
-- `http_overrides*.dart` — 平台 HTTP 覆盖（处理无代理场景）。
-- `proxy_config*.dart` — 代理配置（条件导入 io/stub）。
+- `http_overrides*.dart` — 平台 HTTP 覆盖（处理代理与无代理场景）。
 
 ### `lib/data/`
 
@@ -102,7 +101,6 @@ Riverpod 状态管理。大多使用 `StateNotifier` + `StateNotifierProvider`�
 - `search_screen.dart` — 搜索与搜索历史。
 - `settings_screen.dart` — 设置主页面（含版本检测入口）。
 - `settings_advanced_screen.dart` — 高级选项。
-- `custom_domain_settings_screen.dart` — 自定义 API/图片域名设置。
 - `proxy_settings_screen.dart` — 代理设置。
 - `cache_screen.dart` / `logs_screen.dart` / `faq_screen.dart` — 缓存、日志、FAQ。
 - `category_screen.dart` — 分类详情。
@@ -120,7 +118,6 @@ Riverpod 状态管理。大多使用 `StateNotifier` + `StateNotifierProvider`�
 
 - `app_logger.dart` — 日志。
 - `app_log_storage*.dart` — 日志本地存储。
-- `custom_domain_utils.dart` — 自定义域名（BETA）输入解析与校验。
 - `secure_storage.dart` — 安全存储封装。
 - `account_secret_store.dart` — 账号密码/会话统一清理。
 - `error_mapper.dart` — 异常 → 用户可读文案。
@@ -128,7 +125,7 @@ Riverpod 状态管理。大多使用 `StateNotifier` + `StateNotifierProvider`�
 - `image_download.dart` — 图片下载工具。
 - `favorite_action.dart` — 收藏/取消收藏动作封装。
 - `top_toast.dart` — 顶部 Toast。
-- `proxy_config*.dart` — 代理 Dio 配置（条件导入）。
+- `proxy_config*.dart` — HTTP 代理校验与 Dio 配置。
 - `tag_query_parser.dart` / `tag_filter.dart` — 搜索 tag 包含/排除语法解析，以及全局黑名单 tag 过滤。
 
 ### `lib/widgets/`
@@ -141,7 +138,7 @@ Riverpod 状态管理。大多使用 `StateNotifier` + `StateNotifierProvider`�
 - `loading_indicator.dart` — 加载指示。
 - `animated_favorite_button.dart` — 收藏动画按钮。
 - `animations/` — 入场动画工具。
-- `app_dropdown.dart` / `pressable.dart` / `ranking_badge.dart` 等。
+- `pressable.dart` / `ranking_badge.dart` 等。
 
 ### `lib/l10n/`
 
@@ -159,8 +156,7 @@ Riverpod 状态管理。大多使用 `StateNotifier` + `StateNotifierProvider`�
 ### 网络请求
 
 - JM 接口统一通过 `JmClient`（Dio）发送，请求前自动签名，返回后自动解密。
-- 代理配置在 `configProvider` 中读取，通过 `configureDioProxy` 应用到 Dio 实例。
-- 自定义 API/图片域名以 `List<String>` 形式通过 `configProvider` 注入 `JmClient`；多个域名按顺序优先于内置/自动域名。
+- 代理配置在 `configProvider` 中读取，通过 `configureDioProxy` 应用到 Dio 实例（仅支持 HTTP 代理）。
 - 错误统一映射为用户可读文案：`mapErrorToUserMessage(error, l10n)`。
 
 ### 本地存储
