@@ -40,11 +40,14 @@ class HomeScreen extends ConsumerWidget {
     };
   }
 
-  void _refreshHome(WidgetRef ref) {
-    ref.invalidate(homeRecentProgressProvider);
-    for (final slug in _categorySections) {
-      ref.invalidate(categoryProvider(CategoryKey(slug, 'mr')));
-    }
+  Future<void> _refreshHome(WidgetRef ref) async {
+    await Future.wait<void>([
+      ref
+          .refresh(homeRecentProgressProvider.future)
+          .then<void>((_) {}, onError: (_, _) {}),
+      for (final slug in _categorySections)
+        ref.read(categoryProvider(CategoryKey(slug, 'mr')).notifier).refresh(),
+    ]);
   }
 
   @override
@@ -63,6 +66,8 @@ class HomeScreen extends ConsumerWidget {
                 'assets/app_icon.png',
                 width: 34,
                 height: 34,
+                cacheWidth: 102,
+                cacheHeight: 102,
                 fit: BoxFit.cover,
               ),
             ),
@@ -79,12 +84,13 @@ class HomeScreen extends ConsumerWidget {
         actions: [
           IconButton(
             icon: const Icon(Icons.search),
+            tooltip: l10n.actionSearch,
             onPressed: () => context.push('/search'),
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async => _refreshHome(ref),
+        onRefresh: () => _refreshHome(ref),
         child: ListView.builder(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.symmetric(vertical: 16),
@@ -245,7 +251,8 @@ class _RecentReadSection extends ConsumerWidget {
                     return SizedBox(
                       width: 140,
                       child: MangaCoverCard(
-                        title: item.title ?? 'Album ${item.albumId}',
+                        title:
+                            item.title ?? l10n.albumFallbackTitle(item.albumId),
                         badgeText: item.localizedBadgeText(l10n),
                         imageProvider: repo.imageProvider(
                           repo.coverUrl(item.albumId),
@@ -258,7 +265,9 @@ class _RecentReadSection extends ConsumerWidget {
                           albumId: item.albumId,
                           item: AlbumItem(
                             albumId: item.albumId,
-                            title: item.title ?? 'Album ${item.albumId}',
+                            title:
+                                item.title ??
+                                l10n.albumFallbackTitle(item.albumId),
                             tags: const [],
                           ),
                         ),

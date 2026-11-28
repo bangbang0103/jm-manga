@@ -31,11 +31,14 @@ class RankingBadge extends StatelessWidget {
       height: 40,
       decoration: BoxDecoration(color: _color(scheme), shape: BoxShape.circle),
       alignment: Alignment.center,
-      child: Text(
-        '$rank',
-        style: Theme.of(context).textTheme.titleLarge?.copyWith(
-          color: _textColor(scheme),
-          fontWeight: FontWeight.bold,
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          '$rank',
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: _textColor(scheme),
+            fontWeight: FontWeight.bold,
+          ),
         ),
       ),
     );

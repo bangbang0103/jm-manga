@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -16,9 +17,6 @@ class JmImageCache {
   static const _coverStaleDays = 14;
   static const _imageStaleDays = 7;
 
-  /// 写入路径上的 evict 节流：距上次真实清理不足 [_evictMinInterval]
-  /// 且写入次数不足 [_evictWriteThreshold] 时跳过，避免每张图片都做
-  /// 一次全目录扫描。
   static const _evictMinInterval = Duration(minutes: 10);
   static const _evictWriteThreshold = 20;
 
@@ -26,13 +24,12 @@ class JmImageCache {
   Directory? _decodedDir;
   Directory? _coverDir;
 
-  /// evict 串行化锁，沿用 [JmImageSemaphore] 模式，防止并发写入
-  /// 同时触发多次全目录扫描。
   final _evictLock = JmImageSemaphore(1);
   final _lastEvictAt = <bool, DateTime>{};
   final _writesSinceEvict = <bool, int>{};
 
-  JmImageCache({ImageCacheLruStore? lru}) : _lru = lru ?? ImageCacheLruStore();
+  JmImageCache({ImageCacheLruStore? lru})
+    : _lru = lru ?? ImageCacheLruStore.shared;
 
   String pendingKeyFor(String key) {
     return _lruKeyForStorageKey(_primaryStorageKeyFor(key));
@@ -45,29 +42,42 @@ class JmImageCache {
         candidate.storageKey,
         candidate.cover,
       );
-      if (!await file.exists()) continue;
-      final bytes = await file.readAsBytes();
-      unawaited(
-        _lru
-            .touch(_lruKeyForStorageKey(candidate.storageKey))
-            .catchError((_) {}),
-      );
-      if (candidate.storageKey != primaryStorageKey) {
-        unawaited(write(key, bytes).catchError((_) {}));
+      try {
+        if (!await file.exists()) continue;
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) continue;
+        unawaited(
+          _lru
+              .touch(_lruKeyForStorageKey(candidate.storageKey))
+              .catchError((_) {}),
+        );
+        if (candidate.storageKey != primaryStorageKey) {
+          unawaited(write(key, bytes).catchError((_) {}));
+        }
+        return bytes;
+      } on FileSystemException {
+        continue;
       }
-      return bytes;
     }
     return null;
   }
 
   Future<void> write(String key, Uint8List bytes) async {
+    if (bytes.isEmpty) return;
     final storageKey = _primaryStorageKeyFor(key);
     final cover = _isCoverUrl(key);
     final file = await _fileForStorageKey(storageKey, cover);
     await file.parent.create(recursive: true);
-    final temp = File('${file.path}.tmp');
-    await temp.writeAsBytes(bytes, flush: true);
-    await temp.rename(file.path);
+    final temp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(file.path);
+    } catch (_) {
+      try {
+        if (await temp.exists()) await temp.delete();
+      } catch (_) {}
+      rethrow;
+    }
     await _lru.touch(_lruKeyForStorageKey(storageKey));
     await _evictIfNeeded(cover);
   }
@@ -78,9 +88,6 @@ class JmImageCache {
     await _evictIfNeeded(false, force: true);
   }
 
-  /// 带节流的清理入口：仅在距上次真实清理超过 [_evictMinInterval]，
-  /// 或期间写入次数达到 [_evictWriteThreshold] 时才执行完整清理。
-  /// [force] 为 true 时无条件执行（冷启动的主动清理）。
   Future<void> _evictIfNeeded(bool cover, {bool force = false}) async {
     await _evictLock.acquire();
     try {
@@ -114,103 +121,94 @@ class JmImageCache {
     final lru = await _lru.readAll();
     final lruPrefix = cover ? 'cover:' : 'image:';
     final entries = <_CacheEntry>[];
-    final urlsToRemoveFromLru = <String>[];
+    final presentKeys = <String>{};
+    final keysToRemove = <String>{};
+    final addedMissing = <String, int>{};
     var totalSize = 0;
 
     await for (final entity in dir.list(recursive: false, followLinks: false)) {
       if (entity is! File) continue;
+      if (entity.path.endsWith('.tmp') || !entity.path.endsWith('.jpg')) {
+        continue;
+      }
+      final int size;
+      try {
+        size = await entity.length();
+      } on FileSystemException {
+        continue;
+      }
       final url = _lruKeyForFile(entity, cover);
-      final size = await entity.length();
+      presentKeys.add(url);
       totalSize += size;
       final lastAccess = lru[url];
       if (lastAccess == null) {
-        // 文件存在但 LRU 中没有：补录为当前时间，避免误删。
-        entries.add(
-          _CacheEntry(url, entity, size, DateTime.now().millisecondsSinceEpoch),
-        );
+        final now = DateTime.now().millisecondsSinceEpoch;
+        addedMissing[url] = now;
+        entries.add(_CacheEntry(url, entity, size, now));
       } else {
         entries.add(_CacheEntry(url, entity, size, lastAccess));
       }
     }
 
-    // 同步当前类型的 LRU：不要清掉另一类缓存的记录。
-    for (final url in lru.keys) {
-      if (!url.startsWith(lruPrefix)) continue;
-      final exists = entries.any((e) => e.url == url);
-      if (!exists) urlsToRemoveFromLru.add(url);
-    }
-    if (urlsToRemoveFromLru.isNotEmpty) {
-      await _lru.removeAll(urlsToRemoveFromLru);
-    }
-
-    // 补充新发现的文件到 LRU。
-    final newUrls = <String, int>{};
-    for (final entry in entries) {
-      if (!lru.containsKey(entry.url)) {
-        newUrls[entry.url] = entry.lastAccess;
+    // 清理已不存在文件的孤儿 LRU key。
+    for (final key in lru.keys) {
+      if (key.startsWith(lruPrefix) && !presentKeys.contains(key)) {
+        keysToRemove.add(key);
       }
     }
-    if (newUrls.isNotEmpty) {
-      lru.addAll(newUrls);
-      await _lru.writeAll(lru);
-    }
 
-    // 智能清理：删除过期未访问文件。
+    // 过期清理：删除超时未访问文件。
     entries.sort((a, b) => a.lastAccess.compareTo(b.lastAccess));
-    final staleEntries = entries
-        .where((e) => e.lastAccess < staleThreshold)
-        .toList();
-    for (final entry in staleEntries) {
-      try {
-        await entry.file.delete();
-        totalSize -= entry.size;
-        entries.remove(entry);
-        lru.remove(entry.url);
-      } catch (_) {
-        // ignore
+    final remaining = <_CacheEntry>[];
+    for (final entry in entries) {
+      if (entry.lastAccess < staleThreshold) {
+        try {
+          await entry.file.delete();
+          totalSize -= entry.size;
+          keysToRemove.add(entry.url);
+          addedMissing.remove(entry.url);
+        } catch (_) {
+          remaining.add(entry);
+        }
+      } else {
+        remaining.add(entry);
       }
     }
 
-    // 容量清理：按 LRU 删除到上限的 80%。
-    final targetBytes = (maxBytes * 0.8).round();
-    while (totalSize > maxBytes && entries.isNotEmpty) {
-      final oldest = entries.first;
-      try {
-        await oldest.file.delete();
-        totalSize -= oldest.size;
-        entries.removeAt(0);
-        lru.remove(oldest.url);
-      } catch (_) {
-        entries.removeAt(0);
+    // 容量清理：超过上限时按 LRU 删除至上限的 80%（滞回，避免频繁触发）。
+    if (totalSize > maxBytes) {
+      final targetBytes = (maxBytes * 0.8).round();
+      var idx = 0;
+      while (totalSize > targetBytes && idx < remaining.length) {
+        final oldest = remaining[idx];
+        idx += 1;
+        try {
+          await oldest.file.delete();
+          totalSize -= oldest.size;
+          keysToRemove.add(oldest.url);
+          addedMissing.remove(oldest.url);
+        } catch (_) {
+          // ignore
+        }
       }
     }
 
-    // 确保不超过目标上限（80%）。
-    while (totalSize > targetBytes && entries.isNotEmpty) {
-      final oldest = entries.first;
-      try {
-        await oldest.file.delete();
-        totalSize -= oldest.size;
-        entries.removeAt(0);
-        lru.remove(oldest.url);
-      } catch (_) {
-        entries.removeAt(0);
-      }
-    }
-
-    await _lru.writeAll(lru);
+    await _lru.applyDelta(
+      addIfMissing: addedMissing,
+      removeKeys: keysToRemove,
+    );
   }
 
   String _primaryStorageKeyFor(String url) {
     try {
       final metadata = JmImageMetadata.fromUrl(url);
-      if (!metadata.isCover) {
-        return 'photos/${metadata.photoId}/${metadata.filename}';
+      if (metadata.isCover) {
+        return 'albums/${metadata.filename}';
       }
+      return 'photos/${metadata.photoId}/${metadata.filename}';
     } catch (_) {
-      // Fall back to the legacy full-url key for unsupported URLs.
+      return url;
     }
-    return url;
   }
 
   List<({String storageKey, bool cover})> _storageKeysForRead(String url) {
@@ -226,9 +224,7 @@ class JmImageCache {
   }
 
   String _lruKeyForStorageKey(String storageKey) {
-    final digest = md5
-        .convert(Uint8List.fromList(storageKey.codeUnits))
-        .toString();
+    final digest = md5.convert(utf8.encode(storageKey)).toString();
     return _isCoverUrl(storageKey) ? 'cover:$digest' : 'image:$digest';
   }
 
@@ -239,9 +235,7 @@ class JmImageCache {
 
   Future<File> _fileForStorageKey(String storageKey, bool cover) async {
     final directory = await _directoryFor(cover);
-    final digest = md5
-        .convert(Uint8List.fromList(storageKey.codeUnits))
-        .toString();
+    final digest = md5.convert(utf8.encode(storageKey)).toString();
     return File('${directory.path}/$digest.jpg');
   }
 
@@ -257,7 +251,6 @@ class JmImageCache {
   }
 
   static bool _isCoverUrl(String url) {
-    if (url.contains('/api/v1/covers/')) return true;
     try {
       return JmImageMetadata.fromUrl(url).isCover;
     } catch (_) {

@@ -1,6 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:jm_manga/l10n/app_localizations.dart';
 
 import 'core/theme/app_theme.dart';
 import 'network/http_overrides.dart';
@@ -11,29 +13,56 @@ import 'utils/image_cache_cleanup.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  configureNoProxyHttpOverrides();
+  configurePlatformNoProxyHttpOverrides();
   await globalLogger.init();
 
   // 冷启动时异步清理过期/超限图片缓存，不阻塞 UI。
-  evictImageCacheIfNeeded().catchError((Object _) {});
+  unawaited(evictImageCacheIfNeeded().catchError((Object _) {}));
 
   runApp(const ProviderScope(child: JmApp()));
 }
 
-class JmApp extends ConsumerWidget {
+class JmApp extends ConsumerStatefulWidget {
   const JmApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final config = ref.watch(configProvider);
+  ConsumerState<JmApp> createState() => _JmAppState();
+}
+
+class _JmAppState extends ConsumerState<JmApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(globalLogger.flush());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final themeMode = ref.watch(configProvider.select((c) => c.themeMode));
+    final locale = ref.watch(configProvider.select((c) => c.locale));
     return MaterialApp.router(
-      title: 'JM Manga',
+      onGenerateTitle: (context) =>
+          AppLocalizations.of(context)?.appTitle ?? 'JM Manga',
       debugShowCheckedModeBanner: false,
-      themeMode: config.themeMode,
+      themeMode: themeMode,
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       routerConfig: router,
-      locale: config.locale,
+      locale: locale,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
     );

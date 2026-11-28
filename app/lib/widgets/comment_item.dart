@@ -24,6 +24,14 @@ class _CommentItemState extends State<CommentItem> {
   bool _repliesExpanded = false;
 
   @override
+  void didUpdateWidget(covariant CommentItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.comment.id != widget.comment.id) {
+      _repliesExpanded = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final comment = widget.comment;
@@ -146,6 +154,14 @@ class _AvatarState extends State<_Avatar> {
   bool _remoteFailed = false;
 
   @override
+  void didUpdateWidget(covariant _Avatar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.photo != widget.photo || oldWidget.uid != widget.uid) {
+      _remoteFailed = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final remoteProvider = widget.imageProviderBuilder?.call(widget.photo);
     final useLocal = remoteProvider == null || _remoteFailed;
@@ -158,6 +174,8 @@ class _AvatarState extends State<_Avatar> {
             ? Image.asset(
                 _localAvatarPath(widget.uid),
                 fit: BoxFit.cover,
+                cacheWidth: 120,
+                cacheHeight: 120,
               )
             : Image(
                 image: remoteProvider,
@@ -169,6 +187,8 @@ class _AvatarState extends State<_Avatar> {
                   return Image.asset(
                     _localAvatarPath(widget.uid),
                     fit: BoxFit.cover,
+                    cacheWidth: 120,
+                    cacheHeight: 120,
                   );
                 },
               ),
@@ -202,6 +222,15 @@ class _SpoilerContent extends StatefulWidget {
 
 class _SpoilerContentState extends State<_SpoilerContent> {
   bool _revealed = false;
+
+  @override
+  void didUpdateWidget(covariant _SpoilerContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.text != widget.text ||
+        oldWidget.isSpoiler != widget.isSpoiler) {
+      _revealed = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -259,13 +288,21 @@ class _RepliesToggle extends StatelessWidget {
     final color = theme.colorScheme.primary;
     final l10n = AppLocalizations.of(context)!;
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Text(
-        expanded ? l10n.commentHideReplies : l10n.commentReplies(count),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: color,
-          fontWeight: FontWeight.w500,
+    return Semantics(
+      button: true,
+      toggled: expanded,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Text(
+            expanded ? l10n.commentHideReplies : l10n.commentReplies(count),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ),
       ),
     );

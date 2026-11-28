@@ -46,6 +46,8 @@ class ReaderToolbar extends ConsumerWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final showToolbar = visible;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final displayPage = pageCount <= 0 ? 0 : currentIndex + 1;
 
     return Stack(
       children: [
@@ -87,6 +89,7 @@ class ReaderToolbar extends ConsumerWidget {
               ),
               padding: const EdgeInsets.all(16),
               child: SafeArea(
+                top: false,
                 child: Row(
                   children: [
                     SizedBox(
@@ -105,7 +108,7 @@ class ReaderToolbar extends ConsumerWidget {
                           children: [
                             Flexible(
                               child: Text(
-                                l10n.pageCounter(currentIndex + 1, pageCount),
+                                l10n.pageCounter(displayPage, pageCount),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
@@ -140,33 +143,33 @@ class ReaderToolbar extends ConsumerWidget {
               ),
             ),
           ),
-        Positioned(
-          bottom: showToolbar ? 96 : 24,
-          right: 16,
-          child: FloatingActionButton.small(
-            heroTag: 'reader_favorite',
-            backgroundColor: theme.colorScheme.surfaceContainerHigh.withValues(
-              alpha: 0.95,
-            ),
-            onPressed: () => toggleFavoriteAction(
-              context,
-              ref,
-              albumId: album.albumId,
-              item: AlbumItem(
+        if (showToolbar)
+          Positioned(
+            bottom: 96 + bottomInset,
+            right: 16,
+            child: FloatingActionButton.small(
+              heroTag: 'reader_favorite',
+              backgroundColor: theme.colorScheme.surfaceContainerHigh
+                  .withValues(alpha: 0.95),
+              onPressed: () => toggleFavoriteAction(
+                context,
+                ref,
                 albumId: album.albumId,
-                title: album.title,
-                tags: const [],
-                coverUrl: album.coverUrl,
+                item: AlbumItem(
+                  albumId: album.albumId,
+                  title: album.title,
+                  tags: const [],
+                  coverUrl: album.coverUrl,
+                ),
+              ),
+              child: AnimatedFavoriteButton(
+                isFavorite: isFavorite,
+                onPressed: null,
+                size: 24,
+                padding: EdgeInsets.zero,
               ),
             ),
-            child: AnimatedFavoriteButton(
-              isFavorite: isFavorite,
-              onPressed: null,
-              size: 24,
-              padding: EdgeInsets.zero,
-            ),
           ),
-        ),
       ],
     );
   }

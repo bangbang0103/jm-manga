@@ -2,40 +2,45 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
-String? _proxyDirective(String? url) {
-  if (url == null || url.trim().isEmpty) return null;
-  final trimmed = url.trim();
-  Uri? uri;
-  if (trimmed.contains('://')) {
-    uri = Uri.tryParse(trimmed);
-  } else {
-    uri = Uri.tryParse('http://$trimmed');
-  }
-  if (uri == null || uri.host.isEmpty) return null;
-  final hostPort = '${uri.host}:${uri.port}';
-  final scheme = uri.scheme.toLowerCase();
-  if (scheme == 'socks5' || scheme == 'socks4' || scheme == 'socks') {
-    return 'SOCKS5PROXY $hostPort';
-  }
-  return 'PROXY $hostPort';
-}
-
-({String host, int port})? _parseProxyHostPort(String? url) {
+/// 解析 HTTP / HTTPS 代理地址；无效或非 HTTP(S) 协议（如 SOCKS5）返回 null。
+({String scheme, String host, int port})? parseHttpProxyUri(String? url) {
   final trimmed = url?.trim();
   if (trimmed == null || trimmed.isEmpty) return null;
-  Uri? uri;
-  if (trimmed.contains('://')) {
-    uri = Uri.tryParse(trimmed);
-  } else {
-    uri = Uri.tryParse('http://$trimmed');
+  final candidate = trimmed.contains('://') ? trimmed : 'http://$trimmed';
+  final uri = Uri.tryParse(candidate);
+  if (uri == null) return null;
+
+  final scheme = uri.scheme.toLowerCase();
+  if (scheme != 'http' && scheme != 'https') return null;
+  if (uri.userInfo.isNotEmpty) return null;
+  if (uri.host.isEmpty || !uri.hasPort || uri.port <= 0 || uri.port > 65535) {
+    return null;
   }
-  if (uri == null || uri.host.isEmpty || uri.port <= 0) return null;
-  return (host: uri.host, port: uri.port);
+  if (uri.hasQuery || uri.hasFragment) return null;
+  if (uri.path.isNotEmpty && uri.path != '/') return null;
+
+  return (scheme: scheme, host: uri.host, port: uri.port);
+}
+
+/// 校验代理输入框内容：允许空串（表示清除代理），非空时必须为有效的 HTTP 代理。
+bool isValidHttpProxyInput(String value) {
+  if (value.trim().isEmpty) return true;
+  return parseHttpProxyUri(value) != null;
+}
+
+@visibleForTesting
+String? proxyDirectiveForUrl(String? url) {
+  final parsed = parseHttpProxyUri(url);
+  if (parsed == null) return null;
+  final formattedHost =
+      parsed.host.contains(':') ? '[${parsed.host}]' : parsed.host;
+  return 'PROXY $formattedHost:${parsed.port}';
 }
 
 void configureDioProxy(Dio dio, String? proxyUrl) {
-  final directive = _proxyDirective(proxyUrl);
+  final directive = proxyDirectiveForUrl(proxyUrl);
   if (directive == null) return;
   dio.httpClientAdapter = IOHttpClientAdapter(
     createHttpClient: () {
@@ -52,13 +57,13 @@ Future<bool> testProxyConnection(
   String? proxyUrl, {
   Duration timeout = const Duration(seconds: 3),
 }) async {
-  final hostPort = _parseProxyHostPort(proxyUrl);
-  if (hostPort == null) return false;
+  final parsed = parseHttpProxyUri(proxyUrl);
+  if (parsed == null) return false;
   Socket? socket;
   try {
     socket = await Socket.connect(
-      hostPort.host,
-      hostPort.port,
+      parsed.host,
+      parsed.port,
       timeout: timeout,
     );
     await socket.close();

@@ -69,7 +69,8 @@ class _StaggeredListState<T> extends State<StaggeredList<T>>
   }
 
   void _triggerAnimation() {
-    if (MediaQuery.of(context).disableAnimations) {
+    if (!mounted) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1.0;
       return;
     }
@@ -87,7 +88,7 @@ class _StaggeredListState<T> extends State<StaggeredList<T>>
         widget.staggerDelay.inMilliseconds *
         index.clamp(0, widget.maxStaggerItems);
     final totalMs = widget.duration.inMilliseconds;
-    final begin = (delayMs / totalMs).clamp(0.0, 1.0);
+    final begin = (delayMs / totalMs).clamp(0.0, 0.7);
     return CurvedAnimation(
       parent: _controller,
       curve: Interval(begin, 1.0, curve: Curves.easeOutCubic),

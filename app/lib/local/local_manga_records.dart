@@ -8,6 +8,7 @@ import '../models/reading_progress.dart';
 
 class LocalMangaRecords {
   static const favoritePageSize = 50;
+  static const maxChapterManifests = 200;
 
   final Future<Database> _dbFuture;
 
@@ -35,17 +36,20 @@ class LocalMangaRecords {
       '''
       SELECT r.*
       FROM reading_progress r
-      INNER JOIN (
-        SELECT album_id, MAX(last_read_at) AS max_last_read_at
-        FROM reading_progress
-        WHERE owner_key = ?
-        GROUP BY album_id
-      ) latest ON r.album_id = latest.album_id AND r.last_read_at = latest.max_last_read_at
       WHERE r.owner_key = ?
-      ORDER BY r.last_read_at DESC
+        AND NOT EXISTS (
+          SELECT 1 FROM reading_progress r2
+          WHERE r2.owner_key = r.owner_key
+            AND r2.album_id = r.album_id
+            AND (
+              r2.last_read_at > r.last_read_at
+              OR (r2.last_read_at = r.last_read_at AND r2.id > r.id)
+            )
+        )
+      ORDER BY r.last_read_at DESC, r.id DESC
       LIMIT ?
     ''',
-      [ownerKey, ownerKey, limit],
+      [ownerKey, limit],
     );
     return rows.map(_rowToProgress).toList();
   }
@@ -55,20 +59,11 @@ class LocalMangaRecords {
     String albumId,
   ) async {
     final db = await _db;
-    final rows = await db.rawQuery(
-      '''
-      SELECT r.*
-      FROM reading_progress r
-      INNER JOIN (
-        SELECT photo_id, MAX(last_read_at) AS max_last_read_at
-        FROM reading_progress
-        WHERE owner_key = ? AND album_id = ?
-        GROUP BY photo_id
-      ) latest ON r.photo_id = latest.photo_id AND r.last_read_at = latest.max_last_read_at
-      WHERE r.owner_key = ? AND r.album_id = ?
-      ORDER BY r.last_read_at DESC
-    ''',
-      [ownerKey, albumId, ownerKey, albumId],
+    final rows = await db.query(
+      'reading_progress',
+      where: 'owner_key = ? AND album_id = ?',
+      whereArgs: [ownerKey, albumId],
+      orderBy: 'last_read_at DESC, id DESC',
     );
     return rows.map(_rowToProgress).toList();
   }
@@ -106,6 +101,13 @@ class LocalMangaRecords {
     return total;
   }
 
+  static String _escapeLike(String input) {
+    return input
+        .replaceAll(r'\', r'\\')
+        .replaceAll('%', r'\%')
+        .replaceAll('_', r'\_');
+  }
+
   Future<List<ReadingProgress>> searchRecentProgress(
     String ownerKey,
     String query, {
@@ -116,22 +118,29 @@ class LocalMangaRecords {
       return recentProgress(ownerKey, limit: limit);
     }
     final db = await _db;
-    final pattern = '%$trimmed%';
+    final pattern = '%${_escapeLike(trimmed)}%';
     final rows = await db.rawQuery(
       '''
       SELECT r.*
       FROM reading_progress r
-      INNER JOIN (
-        SELECT album_id, MAX(last_read_at) AS max_last_read_at
-        FROM reading_progress
-        WHERE owner_key = ? AND LOWER(title) LIKE LOWER(?)
-        GROUP BY album_id
-      ) latest ON r.album_id = latest.album_id AND r.last_read_at = latest.max_last_read_at
       WHERE r.owner_key = ?
-      ORDER BY r.last_read_at DESC
+        AND r.title IS NOT NULL
+        AND LOWER(r.title) LIKE LOWER(?) ESCAPE '\\'
+        AND NOT EXISTS (
+          SELECT 1 FROM reading_progress r2
+          WHERE r2.owner_key = r.owner_key
+            AND r2.album_id = r.album_id
+            AND r2.title IS NOT NULL
+            AND LOWER(r2.title) LIKE LOWER(?) ESCAPE '\\'
+            AND (
+              r2.last_read_at > r.last_read_at
+              OR (r2.last_read_at = r.last_read_at AND r2.id > r.id)
+            )
+        )
+      ORDER BY r.last_read_at DESC, r.id DESC
       LIMIT ?
     ''',
-      [ownerKey, pattern, ownerKey, limit],
+      [ownerKey, pattern, pattern, limit],
     );
     return rows.map(_rowToProgress).toList();
   }
@@ -151,6 +160,18 @@ class LocalMangaRecords {
     );
   }
 
+  Future<AlbumItem?> findFavorite(String ownerKey, String albumId) async {
+    final db = await _db;
+    final rows = await db.query(
+      'favorites',
+      where: 'owner_key = ? AND album_id = ?',
+      whereArgs: [ownerKey, albumId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _rowToFavorite(rows.first);
+  }
+
   Future<bool> removeFavorite(String ownerKey, String albumId) async {
     final db = await _db;
     final count = await db.delete(
@@ -166,6 +187,22 @@ class LocalMangaRecords {
     await db.delete('favorites', where: 'owner_key = ?', whereArgs: [ownerKey]);
   }
 
+  Future<void> clearOwnerData(String ownerKey) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete(
+        'favorites',
+        where: 'owner_key = ?',
+        whereArgs: [ownerKey],
+      );
+      await txn.delete(
+        'reading_progress',
+        where: 'owner_key = ?',
+        whereArgs: [ownerKey],
+      );
+    });
+  }
+
   Future<bool> favoriteExists(String ownerKey, String albumId) async {
     final db = await _db;
     final rows = await db.query(
@@ -178,13 +215,39 @@ class LocalMangaRecords {
     return rows.isNotEmpty;
   }
 
+  Future<Set<String>> allFavoriteIds(String ownerKey) async {
+    final db = await _db;
+    final rows = await db.query(
+      'favorites',
+      columns: ['album_id'],
+      where: "owner_key = ? AND (sync_status IS NULL OR sync_status != 'pendingRemove')",
+      whereArgs: [ownerKey],
+    );
+    return {
+      for (final row in rows)
+        if ((row['album_id']?.toString() ?? '').isNotEmpty)
+          row['album_id'].toString(),
+    };
+  }
+
   Future<List<AlbumItem>> allFavorites(String ownerKey) async {
     final db = await _db;
     final rows = await db.query(
       'favorites',
       where: 'owner_key = ?',
       whereArgs: [ownerKey],
-      orderBy: 'cached_at DESC',
+      orderBy: 'cached_at DESC, id DESC',
+    );
+    return rows.map(_rowToFavorite).toList();
+  }
+
+  Future<List<AlbumItem>> pendingFavoriteRecords(String ownerKey) async {
+    final db = await _db;
+    final rows = await db.query(
+      'favorites',
+      where: "owner_key = ? AND sync_status IN ('pendingAdd', 'pendingRemove')",
+      whereArgs: [ownerKey],
+      orderBy: 'cached_at DESC, id DESC',
     );
     return rows.map(_rowToFavorite).toList();
   }
@@ -198,40 +261,125 @@ class LocalMangaRecords {
     final offset = (safePage - 1) * favoritePageSize;
     final rows = await db.query(
       'favorites',
-      where: 'owner_key = ?',
+      where: "owner_key = ? AND (sync_status IS NULL OR sync_status != 'pendingRemove')",
       whereArgs: [ownerKey],
-      orderBy: 'cached_at DESC',
+      orderBy: 'cached_at DESC, id DESC',
       limit: favoritePageSize,
       offset: offset,
     );
     return rows.map(_rowToFavorite).toList();
   }
 
+  /// 在单个数据库事务内原子切换收藏状态，返回切换后的收藏状态。
+  Future<bool> toggleFavoriteTransaction(
+    String ownerKey,
+    AlbumItem item,
+  ) async {
+    final db = await _db;
+    return db.transaction((txn) async {
+      final rows = await txn.query(
+        'favorites',
+        where: 'owner_key = ? AND album_id = ?',
+        whereArgs: [ownerKey, item.albumId],
+        limit: 1,
+      );
+      final existing = rows.isEmpty ? null : _rowToFavorite(rows.first);
+      final existingStatus = existing?.syncStatus;
+
+      if (existing != null && existingStatus != 'pendingRemove') {
+        // 当前为已收藏 -> 取消收藏
+        if (existingStatus == 'synced') {
+          await txn.insert(
+            'favorites',
+            _favoriteToRow(ownerKey, existing, syncStatus: 'pendingRemove'),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        } else {
+          await txn.delete(
+            'favorites',
+            where: 'owner_key = ? AND album_id = ?',
+            whereArgs: [ownerKey, item.albumId],
+          );
+        }
+        return false;
+      }
+
+      // 当前未收藏或处于 pendingRemove -> 收藏
+      final targetStatus =
+          existingStatus == 'pendingRemove'
+              ? 'synced'
+              : (item.syncStatus ?? 'pendingAdd');
+      await txn.insert(
+        'favorites',
+        _favoriteToRow(ownerKey, item, syncStatus: targetStatus),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      return true;
+    });
+  }
+
   Future<void> replaceFavorites(
     String ownerKey,
     List<AlbumItem> items, {
     String syncStatus = '',
+    DateTime? syncStartedAt,
   }) async {
     final db = await _db;
     final baseCachedAt = DateTime.now().toUtc();
     await db.transaction((txn) async {
+      // 如果传入了 syncStartedAt，保留同步期间用户本地新修改的 pending 记录，避免丢失操作。
+      final preservedPending = <String, AlbumItem>{};
+      if (syncStartedAt != null) {
+        final cutoff = syncStartedAt.toUtc().toIso8601String();
+        final recentPendingRows = await txn.query(
+          'favorites',
+          where:
+              "owner_key = ? AND cached_at > ? AND sync_status IN ('pendingAdd', 'pendingRemove')",
+          whereArgs: [ownerKey, cutoff],
+        );
+        for (final row in recentPendingRows) {
+          final item = _rowToFavorite(row);
+          if (item.albumId.isNotEmpty) {
+            preservedPending[item.albumId] = item;
+          }
+        }
+      }
+
       await txn.delete(
         'favorites',
         where: 'owner_key = ?',
         whereArgs: [ownerKey],
       );
-      // 列表中排在前面的项具有更大的 cached_at，按 DESC 排序后会保持原列表顺序。
-      for (var i = 0; i < items.length; i++) {
+
+      final merged = <AlbumItem>[];
+      final seen = <String>{};
+      for (final item in preservedPending.values) {
+        if (seen.add(item.albumId)) {
+          merged.add(item);
+        }
+      }
+      for (final item in items) {
+        if (seen.add(item.albumId)) {
+          merged.add(item);
+        }
+      }
+
+      final batch = txn.batch();
+      for (var i = 0; i < merged.length; i++) {
         final row = _favoriteToRow(
           ownerKey,
-          items[i],
-          syncStatus: items[i].syncStatus ?? syncStatus,
-          cachedAt: baseCachedAt.add(
-            Duration(milliseconds: items.length - 1 - i),
-          ),
+          merged[i],
+          syncStatus: merged[i].syncStatus ?? syncStatus,
+          // 使用递减时间戳保持列表原始顺序，且不写入未来时间。
+          cachedAt: baseCachedAt.subtract(Duration(milliseconds: i)),
         );
-        await txn.insert('favorites', row);
+        batch.insert(
+          'favorites',
+          row,
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
       }
+      await batch.commit(noResult: true);
     });
   }
 
@@ -239,11 +387,24 @@ class LocalMangaRecords {
 
   Future<void> upsertChapterManifest(ChapterManifest manifest) async {
     final db = await _db;
-    await db.insert(
-      'chapter_manifests',
-      _chapterManifestToRow(manifest),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await db.transaction((txn) async {
+      await txn.insert(
+        'chapter_manifests',
+        _chapterManifestToRow(manifest),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.rawDelete(
+        '''
+        DELETE FROM chapter_manifests
+        WHERE photo_id NOT IN (
+          SELECT photo_id FROM chapter_manifests
+          ORDER BY cached_at DESC
+          LIMIT ?
+        )
+      ''',
+        [maxChapterManifests],
+      );
+    });
   }
 
   Future<ChapterManifest?> chapterManifest(String photoId) async {
@@ -263,10 +424,15 @@ class LocalMangaRecords {
     final path = db.path;
     var fileSize = 0;
     if (path != ':memory:' && path.isNotEmpty) {
-      try {
-        fileSize = await File(path).length();
-      } catch (_) {
-        // ignore
+      for (final suffix in const ['', '-wal', '-shm']) {
+        try {
+          final file = File('$path$suffix');
+          if (await file.exists()) {
+            fileSize += await file.length();
+          }
+        } catch (_) {
+          // ignore
+        }
       }
     }
     return {'covers': 0, 'images': 0, 'database': fileSize};
@@ -347,13 +513,15 @@ class LocalMangaRecords {
   ChapterManifest _rowToChapterManifest(Map<String, dynamic> row) {
     final rawImages = row['image_names']?.toString() ?? '';
     final imageNames = <String>[];
+    var listValid = false;
     try {
       final decoded = jsonDecode(rawImages);
       if (decoded is List) {
         imageNames.addAll(decoded.map((item) => item.toString()));
+        listValid = true;
       }
     } catch (_) {
-      // ignore corrupted manifest image list; pageCount will fall back to 0.
+      // ignore corrupted manifest image list; pageCount falls back to 0.
     }
 
     return ChapterManifest(
@@ -361,7 +529,9 @@ class LocalMangaRecords {
       albumId: row['album_id']?.toString() ?? '',
       title: row['title']?.toString() ?? '',
       imageNames: imageNames,
-      pageCount: _asInt(row['page_count'], fallback: imageNames.length),
+      pageCount: listValid
+          ? _asInt(row['page_count'], fallback: imageNames.length)
+          : 0,
     );
   }
 

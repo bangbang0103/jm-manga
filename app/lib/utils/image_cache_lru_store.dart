@@ -5,17 +5,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 管理图片缓存的 LRU 元数据。
 ///
-/// 以 url 为 key，最后一次访问时间戳（毫秒）为 value 存到 SharedPreferences。
-///
-/// 实现为内存缓存 + 防抖落盘：首次访问时懒加载全量数据到内存 Map，
-/// 之后的读写只操作内存；每次变更后约 [_flushDebounce] 批量写回磁盘，
-/// 避免每张图片都做一次全量 JSON 编解码和磁盘 I/O。
-///
-/// Trade-off：防抖窗口内若进程被杀，最多丢失一个窗口的 LRU 元数据变更，
-/// 仅影响缓存淘汰顺序（可能误删刚访问过的文件），图片文件本身不受影响。
+/// 以 `cover:<md5>` / `image:<md5>` 为 key，最后一次访问时间戳（毫秒）为 value
+/// 存到 SharedPreferences。
 class ImageCacheLruStore {
   static const _prefsKey = 'jm_image_cache_lru_v1';
   static const _flushDebounce = Duration(milliseconds: 500);
+
+  /// 应用内共享的默认实例，避免冷启动清理、运行期缓存与 CacheScreen 各自持有
+  /// 独立内存副本互相覆盖。
+  static final ImageCacheLruStore shared = ImageCacheLruStore();
 
   Map<String, int>? _values;
   Future<Map<String, int>>? _loading;
@@ -24,15 +22,18 @@ class ImageCacheLruStore {
 
   Future<SharedPreferences> get _prefs async => SharedPreferences.getInstance();
 
-  /// 懒加载内存缓存。并发的首次访问共享同一次磁盘读取。
+  /// 懒加载内存缓存。并发的首次访问共享同一次磁盘读取；失败时重置以便下次重试。
   Future<Map<String, int>> _load() {
     final cached = _values;
     if (cached != null) return Future.value(cached);
-    return _loading ??= _readFromDisk().then((values) {
-      _values = values;
-      _loading = null;
-      return values;
-    });
+    return _loading ??= _readFromDisk()
+        .then((values) {
+          _values = values;
+          return values;
+        })
+        .whenComplete(() {
+          _loading = null;
+        });
   }
 
   Future<Map<String, int>> _readFromDisk() async {
@@ -56,7 +57,6 @@ class ImageCacheLruStore {
   }
 
   Future<void> writeAll(Map<String, int> values) async {
-    // 先等待可能正在进行中的首次磁盘读取完成，避免被旧数据覆盖。
     await _load();
     _values = Map<String, int>.of(values);
     _scheduleFlush();
@@ -70,16 +70,57 @@ class ImageCacheLruStore {
 
   Future<void> remove(String url) async {
     final values = await _load();
-    values.remove(url);
-    _scheduleFlush();
+    if (values.remove(url) != null) {
+      _scheduleFlush();
+    }
   }
 
   Future<void> removeAll(Iterable<String> urls) async {
     final values = await _load();
+    var changed = false;
     for (final url in urls) {
-      values.remove(url);
+      if (values.remove(url) != null) {
+        changed = true;
+      }
     }
-    _scheduleFlush();
+    if (changed) {
+      _scheduleFlush();
+    }
+  }
+
+  /// 增量应用淘汰结果：仅添加仍缺失的新发现项并删除已淘汰项，
+  /// 不覆盖淘汰扫描期间并发 `touch()` 更新的时间戳。
+  Future<void> applyDelta({
+    Map<String, int> addIfMissing = const {},
+    Iterable<String> removeKeys = const [],
+  }) async {
+    final values = await _load();
+    var changed = false;
+    for (final entry in addIfMissing.entries) {
+      if (!values.containsKey(entry.key)) {
+        values[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    for (final key in removeKeys) {
+      if (values.remove(key) != null) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      _scheduleFlush();
+    }
+  }
+
+  Future<void> clearByPrefix(String prefix) async {
+    final values = await _load();
+    final toRemove = values.keys.where((k) => k.startsWith(prefix)).toList();
+    if (toRemove.isEmpty) return;
+    for (final k in toRemove) {
+      values.remove(k);
+    }
+    _dirty = true;
+    await flush();
   }
 
   void _scheduleFlush() {
@@ -91,15 +132,12 @@ class ImageCacheLruStore {
     });
   }
 
-  /// 立即把内存中的脏数据写回磁盘，并取消防抖计时器。
-  /// 供测试或应用退出前清理时使用。
   Future<void> flush() async {
     _flushTimer?.cancel();
     _flushTimer = null;
     await _persistIfDirty();
   }
 
-  /// 等价于 [flush]：取消防抖计时器并写回未落盘的变更。
   Future<void> dispose() => flush();
 
   Future<void> _persistIfDirty() async {
@@ -111,7 +149,6 @@ class ImageCacheLruStore {
       final prefs = await _prefs;
       await prefs.setString(_prefsKey, jsonEncode(values));
     } catch (_) {
-      // 落盘失败仅影响 LRU 顺序，不影响图片文件，下次变更时会重试。
       _dirty = true;
     }
   }

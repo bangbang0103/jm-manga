@@ -100,10 +100,10 @@ void main() {
       await tester.tap(find.byType(PopupMenuButton<String>));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('TopFavorite'));
+      await tester.tap(find.text('Top Favorite'));
       await tester.pumpAndSettle();
 
-      expect(find.text('TopFavorite'), findsWidgets);
+      expect(find.text('Top Favorite'), findsWidgets);
     });
   });
 

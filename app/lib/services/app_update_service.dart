@@ -6,6 +6,7 @@ import '../utils/proxy_config.dart';
 /// Fetches the latest release information from GitHub Releases API.
 class AppUpdateService {
   final Dio _dio;
+  final bool _ownsDio;
   final String repoOwner;
   final String repoName;
   final String? proxyUrl;
@@ -15,13 +16,26 @@ class AppUpdateService {
     this.repoOwner = 'bangbang0103',
     this.repoName = 'jm-manga',
     this.proxyUrl,
-  }) : _dio = dio ?? Dio() {
+  }) : _dio = dio ?? Dio(),
+       _ownsDio = dio == null {
     _dio.options = _dio.options.copyWith(
       baseUrl: 'https://api.github.com',
       connectTimeout: const Duration(seconds: 8),
+      sendTimeout: const Duration(seconds: 8),
       receiveTimeout: const Duration(seconds: 15),
+      headers: {
+        ..._dio.options.headers,
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'jm-manga-app',
+      },
     );
     configureDioProxy(_dio, proxyUrl);
+  }
+
+  void close() {
+    if (_ownsDio) {
+      _dio.close();
+    }
   }
 
   /// Returns the latest release from `releases/latest`.
@@ -37,23 +51,35 @@ class AppUpdateService {
     }
 
     final data = response.data!;
-    final tagName = data['tag_name'] as String?;
-    final htmlUrl = data['html_url'] as String?;
+    final tagName = data['tag_name'];
+    final htmlUrl = data['html_url'];
 
-    if (tagName == null || tagName.isEmpty || htmlUrl == null || htmlUrl.isEmpty) {
+    if (tagName is! String ||
+        tagName.isEmpty ||
+        htmlUrl is! String ||
+        htmlUrl.isEmpty) {
       throw const FormatException(
         'Invalid release response: missing tag_name or html_url',
       );
     }
 
+    final parsedUrl = Uri.tryParse(htmlUrl);
+    if (parsedUrl == null ||
+        parsedUrl.scheme.toLowerCase() != 'https' ||
+        parsedUrl.host.isEmpty) {
+      throw const FormatException('Invalid release URL');
+    }
+
+    final body = data['body'];
+    final publishedAtRaw = data['published_at'];
+
     return AppUpdateInfo(
       version: tagName,
-      releaseNotes: (data['body'] as String?) ?? '',
+      releaseNotes: body is String ? body : '',
       releaseUrl: htmlUrl,
-      publishedAt:
-          data['published_at'] != null
-              ? DateTime.tryParse(data['published_at'] as String)
-              : null,
+      publishedAt: publishedAtRaw is String
+          ? DateTime.tryParse(publishedAtRaw)
+          : null,
     );
   }
 }

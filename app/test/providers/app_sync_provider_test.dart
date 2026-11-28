@@ -4,21 +4,23 @@ import 'package:jm_manga/providers/app_sync_provider.dart';
 
 void main() {
   group('lastAccountSwitchSyncProvider', () {
-    test('initial state is null', () {
+    test('initial state is empty', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
-      expect(container.read(lastAccountSwitchSyncProvider), isNull);
+      expect(container.read(lastAccountSwitchSyncProvider), isEmpty);
     });
 
-    test('state can be updated', () {
+    test('state can be updated per ownerKey', () {
       final container = ProviderContainer();
       addTearDown(container.dispose);
 
       final now = DateTime(2026, 1, 1);
-      container.read(lastAccountSwitchSyncProvider.notifier).state = now;
+      container.read(lastAccountSwitchSyncProvider.notifier).state = {
+        'jm:alice': now,
+      };
 
-      expect(container.read(lastAccountSwitchSyncProvider), now);
+      expect(container.read(lastAccountSwitchSyncProvider), {'jm:alice': now});
     });
   });
 }

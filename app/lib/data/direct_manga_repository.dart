@@ -1,21 +1,26 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 
-import '../network/jm/jm_client.dart';
-import '../network/jm/jm_image_service.dart';
-import '../network/jm/jm_models.dart';
-import '../network/jm/jm_session_store.dart';
 import '../local/local_manga_store.dart';
 import '../models/album.dart';
 import '../models/comment.dart';
-import '../utils/app_logger.dart';
 import '../models/reading_progress.dart';
+import '../network/jm/jm_client.dart';
+import '../network/jm/jm_domain.dart';
+import '../network/jm/jm_image_service.dart';
+import '../network/jm/jm_models.dart';
+import '../network/jm/jm_session_store.dart';
+import '../utils/app_logger.dart';
 import 'direct_manga_mapper.dart';
 import 'manga_repository.dart';
 
 class DirectMangaRepository implements MangaRepository {
+  static const _maxFavoriteSyncPages = 100;
+  static final Map<String, Future<Map<String, dynamic>>> _activeSyncs = {};
+
   final JmClient client;
   final JmImageService imageService;
   final LocalMangaStore localStore;
@@ -24,7 +29,12 @@ class DirectMangaRepository implements MangaRepository {
   final String? username;
   final String? password;
   final String? proxyUrl;
+
   bool _sessionLoaded = false;
+  Future<void>? _ensureSessionFuture;
+  Future<void>? _reloginFuture;
+  Map<String, String>? _lastSavedCookies;
+  String? _lastSavedJwt;
 
   DirectMangaRepository({
     required this.client,
@@ -79,11 +89,22 @@ class DirectMangaRepository implements MangaRepository {
   @override
   Future<AlbumDetail> getAlbumDetail(String albumId) async {
     final album = await _withSession(() => client.getAlbum(albumId));
-    final isFavorite = await localStore.isFavorite(ownerKey, albumId);
+    final syncStatus = await localStore.getFavoriteSyncStatus(
+      ownerKey,
+      albumId,
+    );
+    final bool effectiveFavorite;
+    if (syncStatus == FavoriteSyncStatus.pendingRemove) {
+      effectiveFavorite = false;
+    } else if (syncStatus != null) {
+      effectiveFavorite = true;
+    } else {
+      effectiveFavorite = album.isFavorite;
+    }
     return albumDetailFromJm(
       album,
       coverUrl: coverUrl(album.id, size: ''),
-      isFavorite: isFavorite || album.isFavorite,
+      isFavorite: effectiveFavorite,
     );
   }
 
@@ -165,33 +186,53 @@ class DirectMangaRepository implements MangaRepository {
       localStore.getFavorites(ownerKey, page: page);
 
   @override
+  Future<Set<String>> getFavoriteIds() => localStore.getFavoriteIds(ownerKey);
+
+  @override
   Future<Map<String, dynamic>> syncFavorites({
     String folderId = '0',
     int page = 1,
     bool force = false,
     bool full = false,
-  }) async {
+  }) {
     if (!_hasAccount) {
-      return {'synced': false, 'reason': 'jm_login_required'};
+      return Future.value({'synced': false, 'reason': 'jm_login_required'});
     }
 
     if (!full) {
-      // 非全量同步仅返回单页信息，当前 UI 不调用此分支。
-      final favoritePage = await _withSession(
+      return _withSession(
         () => client.getFavoritePage(page: page, folderId: folderId),
+      ).then(
+        (favoritePage) => {
+          'synced': true,
+          'count': favoritePage.items.length,
+          'page': page,
+          'total': favoritePage.total,
+        },
       );
-      return {
-        'synced': true,
-        'count': favoritePage.items.length,
-        'page': page,
-        'total': favoritePage.total,
-      };
     }
 
-    // 全量同步：一次拉取远端收藏，合并本地 pending，整表替换。
+    // 同一 ownerKey 同时只运行一次全量同步，避免并发双倍 toggleFavorite 相互抵消。
+    final lockKey = '$ownerKey::$folderId';
+    final inFlight = _activeSyncs[lockKey];
+    if (inFlight != null) return inFlight;
+
+    final future = _runFullSync(folderId: folderId).whenComplete(() {
+      _activeSyncs.remove(lockKey);
+    });
+    _activeSyncs[lockKey] = future;
+    return future;
+  }
+
+  Future<Map<String, dynamic>> _runFullSync({required String folderId}) async {
+    final syncStartedAt = DateTime.now().toUtc();
     final remoteItems = await _fetchAllRemoteFavorites(folderId: folderId);
     final merge = await _mergePendingIntoRemote(remoteItems);
-    await localStore.replaceFavorites(ownerKey, merge.items);
+    await localStore.replaceFavorites(
+      ownerKey,
+      merge.items,
+      syncStartedAt: syncStartedAt,
+    );
 
     return {
       'synced': true,
@@ -205,19 +246,25 @@ class DirectMangaRepository implements MangaRepository {
     String folderId = '0',
   }) async {
     final items = <AlbumItem>[];
+    final seenIds = <String>{};
     var currentPage = 1;
     var total = 0;
-    while (true) {
+    while (currentPage <= _maxFavoriteSyncPages) {
       final favoritePage = await _withSession(
         () => client.getFavoritePage(page: currentPage, folderId: folderId),
       );
       total = favoritePage.total;
-      items.addAll(
-        favoritePage.items.map(
-          (item) => albumItemFromJm(item, coverUrl: coverUrl(item.id)),
-        ),
-      );
-      if (favoritePage.items.isEmpty || items.length >= total) {
+      if (favoritePage.items.isEmpty) {
+        break;
+      }
+      var addedOnPage = 0;
+      for (final item in favoritePage.items) {
+        if (seenIds.add(item.id)) {
+          items.add(albumItemFromJm(item, coverUrl: coverUrl(item.id)));
+          addedOnPage += 1;
+        }
+      }
+      if (addedOnPage == 0 || items.length >= total) {
         break;
       }
       currentPage += 1;
@@ -239,7 +286,6 @@ class DirectMangaRepository implements MangaRepository {
 
       if (status == FavoriteSyncStatus.pendingAdd) {
         if (existsInRemote) {
-          // 远端已存在，无需 toggle，本地会随远端记录标记为 synced。
           continue;
         }
         try {
@@ -252,12 +298,10 @@ class DirectMangaRepository implements MangaRepository {
             stackTrace: st,
           );
           failedIds.add(item.albumId);
-          // 保留 pendingAdd，下次再试。
           pendingAdds.add(item);
         }
       } else if (status == FavoriteSyncStatus.pendingRemove) {
         if (!existsInRemote) {
-          // 远端已不存在，无需 toggle，本地直接丢弃。
           continue;
         }
         try {
@@ -271,7 +315,6 @@ class DirectMangaRepository implements MangaRepository {
             stackTrace: st,
           );
           failedIds.add(item.albumId);
-          // 保留 pendingRemove，避免本地记录丢失。
           final index = finalRemoteItems.indexWhere(
             (i) => i.albumId == item.albumId,
           );
@@ -293,18 +336,10 @@ class DirectMangaRepository implements MangaRepository {
     String albumId, {
     AlbumItem? item,
   }) async {
-    final existing = await localStore.isFavorite(ownerKey, albumId);
-    final willBeFavorited = !existing;
-
-    if (willBeFavorited) {
-      await localStore.addFavorite(
-        ownerKey,
-        item ?? AlbumItem(albumId: albumId, title: albumId, tags: const []),
-      );
-    } else {
-      await localStore.removeFavorite(ownerKey, albumId);
-    }
-
+    final willBeFavorited = await localStore.toggleFavorite(
+      ownerKey,
+      item ?? AlbumItem(albumId: albumId, title: albumId, tags: const []),
+    );
     return {'favorited': willBeFavorited};
   }
 
@@ -351,17 +386,34 @@ class DirectMangaRepository implements MangaRepository {
   bool get _canRelogin =>
       _hasAccount && password != null && password!.isNotEmpty;
 
-  Future<void> _ensureSession() async {
-    if (!_hasAccount || _sessionLoaded) return;
-    final cookies = await sessionStore.readCookies(username!);
-    if (cookies.isNotEmpty) {
-      client.setCookies(cookies);
-    }
-    final jwtToken = await sessionStore.readJwtToken(username!);
-    if (jwtToken != null && jwtToken.isNotEmpty) {
-      client.setJwtToken(jwtToken);
-    }
-    _sessionLoaded = true;
+  Future<void> _ensureSession() {
+    if (!_hasAccount || _sessionLoaded) return Future.value();
+    return _ensureSessionFuture ??= () async {
+      final accountName = username!.trim();
+      final cookies = await sessionStore.readCookies(accountName);
+      if (cookies.isNotEmpty) {
+        client.setCookies(cookies);
+        _lastSavedCookies = Map<String, String>.from(cookies);
+      }
+      final jwtToken = await sessionStore.readJwtToken(accountName);
+      if (jwtToken != null && jwtToken.isNotEmpty) {
+        client.setJwtToken(jwtToken);
+        _lastSavedJwt = jwtToken;
+      }
+      _sessionLoaded = true;
+    }().whenComplete(() {
+      _ensureSessionFuture = null;
+    });
+  }
+
+  Future<void> _reloginCurrentAccount() {
+    return _reloginFuture ??= _loginToClient(
+      username!,
+      password!,
+      persist: true,
+    ).then((_) {}).whenComplete(() {
+      _reloginFuture = null;
+    });
   }
 
   Future<T> _withSession<T>(Future<T> Function() action) async {
@@ -376,13 +428,13 @@ class DirectMangaRepository implements MangaRepository {
         if (!e.isLoginRequired || !_canRelogin || retried) {
           rethrow;
         }
-        await _loginToClient(username!, password!, persist: true);
+        await _reloginCurrentAccount();
         retried = true;
       } on DioException catch (e) {
         if (e.response?.statusCode != 401 || !_canRelogin || retried) {
           rethrow;
         }
-        await _loginToClient(username!, password!, persist: true);
+        await _reloginCurrentAccount();
         retried = true;
       }
     }
@@ -390,33 +442,78 @@ class DirectMangaRepository implements MangaRepository {
 
   Future<void> _persistSessionCookies() async {
     if (!_hasAccount) return;
-    if (client.cookies.isNotEmpty) {
-      await sessionStore.writeCookies(username!, client.cookies);
+    final accountName = username!.trim();
+    final currentCookies = client.cookies;
+    if (currentCookies.isNotEmpty &&
+        !mapEquals(currentCookies, _lastSavedCookies)) {
+      await sessionStore.writeCookies(accountName, currentCookies);
+      _lastSavedCookies = Map<String, String>.from(currentCookies);
     }
-    if (client.jwtToken.isNotEmpty) {
-      await sessionStore.writeJwtToken(username!, client.jwtToken);
+    final currentJwt = client.jwtToken;
+    if (currentJwt.isNotEmpty && currentJwt != _lastSavedJwt) {
+      await sessionStore.writeJwtToken(accountName, currentJwt);
+      _lastSavedJwt = currentJwt;
     }
   }
 
   Future<Map<String, dynamic>> _loginToClient(
-    String username,
-    String password, {
+    String targetUsername,
+    String targetPassword, {
     required bool persist,
   }) async {
-    final result = await client.login(username, password);
-    if (persist) {
-      await sessionStore.writeCookies(username, client.cookies);
-      if (client.jwtToken.isNotEmpty) {
-        await sessionStore.writeJwtToken(username, client.jwtToken);
+    final normalizedTarget = targetUsername.trim();
+    final isSameActiveAccount =
+        _hasAccount && username!.trim() == normalizedTarget;
+
+    // 当测试登录或为其他账号登录时，避免污染当前活跃账号的 JmClient Cookie/JWT；
+    // 若测试传入了自定义 FakeJmClient 子类，保留走注入客户端以兼容测试替身。
+    final useEphemeralClient =
+        client.runtimeType == JmClient && (!persist || !isSameActiveAccount);
+
+    final loginClient = useEphemeralClient
+        ? JmClient(
+            domains: JmDomainConfig(
+              apiDomains: client.apiDomains,
+              imageDomains: client.imageDomains,
+            ),
+            autoUpdateDomains: false,
+            proxyUrl: proxyUrl,
+          )
+        : client;
+
+    try {
+      if (isSameActiveAccount && persist) {
+        loginClient.clearCookies();
+        loginClient.clearJwtToken();
       }
-      _sessionLoaded = true;
+      final result = await loginClient.login(normalizedTarget, targetPassword);
+      if (persist) {
+        await sessionStore.writeCookies(normalizedTarget, loginClient.cookies);
+        if (loginClient.jwtToken.isNotEmpty) {
+          await sessionStore.writeJwtToken(
+            normalizedTarget,
+            loginClient.jwtToken,
+          );
+        }
+        if (isSameActiveAccount) {
+          _lastSavedCookies = Map<String, String>.from(loginClient.cookies);
+          _lastSavedJwt = loginClient.jwtToken;
+          _sessionLoaded = true;
+        }
+      }
+      return {
+        'status': 'ok',
+        'username': result.username.isEmpty
+            ? normalizedTarget
+            : result.username,
+        'uid': result.uid,
+        'album_favorites': result.favorites,
+        'album_favorites_max': result.favoritesMax,
+      };
+    } finally {
+      if (useEphemeralClient) {
+        loginClient.close();
+      }
     }
-    return {
-      'status': 'ok',
-      'username': result.username.isEmpty ? username : result.username,
-      'uid': result.uid,
-      'album_favorites': result.favorites,
-      'album_favorites_max': result.favoritesMax,
-    };
   }
 }

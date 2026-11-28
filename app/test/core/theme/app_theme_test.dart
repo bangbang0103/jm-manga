@@ -26,5 +26,14 @@ void main() {
       final theme = AppTheme.light();
       expect(theme.colorScheme.surface, const Color(0xFFFFF8ED));
     });
+
+    test('sets custom font family with CJK fallback chain', () {
+      final theme = AppTheme.light();
+      expect(theme.textTheme.bodyMedium?.fontFamily, AppTheme.fontFamily);
+      expect(
+        theme.textTheme.bodyMedium?.fontFamilyFallback,
+        AppTheme.fontFamilyFallback,
+      );
+    });
   });
 }

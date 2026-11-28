@@ -27,11 +27,33 @@ class SettingsScreen extends ConsumerWidget {
     WidgetRef ref,
     JmAccount account,
   ) async {
+    final l10n = AppLocalizations.of(context)!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.confirmDeleteAccountTitle),
+        content: Text(l10n.confirmDeleteAccountBody(account.displayName)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(l10n.actionCancel),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(l10n.actionDelete),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
     final current = ref.read(currentAccountIdProvider);
     if (current == account.id) {
       await ref.read(currentAccountIdProvider.notifier).select(null);
+      if (!context.mounted) return;
     }
     await ref.read(accountListProvider.notifier).removeAccount(account.id);
+    if (!context.mounted) return;
     ref.invalidate(apiRepositoryProvider);
   }
 
@@ -92,7 +114,7 @@ class SettingsScreen extends ConsumerWidget {
         onLogin: (username, password) => repo.loginToJm(username, password),
       ),
     );
-    if (result == null) return;
+    if (!context.mounted || result == null) return;
 
     final account = JmAccount(
       username: result.username,
@@ -111,7 +133,12 @@ class SettingsScreen extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final accounts = ref.watch(accountListProvider);
     final currentId = ref.watch(currentAccountIdProvider);
-    final config = ref.watch(configProvider);
+    final themeMode = ref.watch(configProvider.select((c) => c.themeMode));
+    final locale = ref.watch(configProvider.select((c) => c.locale));
+    final preloadCount = ref.watch(
+      configProvider.select((c) => c.preloadCount),
+    );
+    final gridDensity = ref.watch(configProvider.select((c) => c.gridDensity));
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.settingsTitle)),
@@ -183,14 +210,14 @@ class SettingsScreen extends ConsumerWidget {
               }),
               const SizedBox(height: 32),
               _SectionTitle(title: l10n.sectionAppearance),
-              ThemeModeTile(value: config.themeMode),
-              LanguageTile(value: config.locale),
+              ThemeModeTile(value: themeMode),
+              LanguageTile(value: locale),
               const SizedBox(height: 32),
               _SectionTitle(title: l10n.sectionReader),
               const SizedBox(height: 16),
-              PreloadTile(value: config.preloadCount),
+              PreloadTile(value: preloadCount),
               const SizedBox(height: 16),
-              GridDensityTile(value: config.gridDensity),
+              GridDensityTile(value: gridDensity),
               const SizedBox(height: 32),
               _SectionTitle(title: l10n.aboutTitle),
               AboutCard(deviceId: ref.watch(deviceIdProvider)),
@@ -240,12 +267,14 @@ class _AppHeader extends StatelessWidget {
               'assets/app_icon.png',
               width: 88,
               height: 88,
+              cacheWidth: 256,
+              cacheHeight: 256,
               fit: BoxFit.cover,
             ),
           ),
           const SizedBox(height: 12),
           Text(
-            'JM Manga',
+            AppLocalizations.of(context)!.appTitle,
             style: theme.textTheme.headlineSmall?.copyWith(
               fontWeight: FontWeight.bold,
               color: theme.colorScheme.onSurface,

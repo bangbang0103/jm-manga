@@ -44,24 +44,8 @@ void main() {
       expect(container.read(autoUpdateJmDomainsProvider), isTrue);
     });
 
-    test('customApiDomainsProvider defaults to empty', () {
-      final container = createContainer();
-      addTearDown(container.dispose);
-
-      expect(container.read(customApiDomainsProvider), isEmpty);
-    });
-
-    test('customImageDomainsProvider defaults to empty', () {
-      final container = createContainer();
-      addTearDown(container.dispose);
-
-      expect(container.read(customImageDomainsProvider), isEmpty);
-    });
-
-    test('custom domains are read from config', () async {
+    test('proxyUrl and autoSelectJmDomain are read from config', () async {
       SharedPreferences.setMockInitialValues({
-        'customApiDomains': '["https://api.example.com"]',
-        'customImageDomains': '["https://img.example.com"]',
         'proxyUrl': 'http://proxy.local:8080',
         'autoSelectJmDomain': false,
       });
@@ -73,12 +57,6 @@ void main() {
 
       expect(container.read(proxyUrlProvider), 'http://proxy.local:8080');
       expect(container.read(autoUpdateJmDomainsProvider), isFalse);
-      expect(container.read(customApiDomainsProvider), [
-        'https://api.example.com',
-      ]);
-      expect(container.read(customImageDomainsProvider), [
-        'https://img.example.com',
-      ]);
     });
   });
 

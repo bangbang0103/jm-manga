@@ -11,12 +11,11 @@ import '../utils/tag_query_parser.dart';
 import 'paged_list_notifier.dart';
 import 'repository_provider.dart';
 
-final searchProvider =
-    StateNotifierProvider.family<
-      SearchNotifier,
-      AsyncValue<List<AlbumItem>>,
-      SearchRequest
-    >((ref, request) {
+final searchProvider = StateNotifierProvider.autoDispose
+    .family<SearchNotifier, AsyncValue<List<AlbumItem>>, SearchRequest>((
+      ref,
+      request,
+    ) {
       final repo = ref.watch(apiRepositoryProvider);
       return SearchNotifier(repo, request);
     });
@@ -93,12 +92,11 @@ class CategoryKey {
   int get hashCode => Object.hash(category, orderBy);
 }
 
-final categoryProvider =
-    StateNotifierProvider.family<
-      CategoryNotifier,
-      AsyncValue<List<AlbumItem>>,
-      CategoryKey
-    >((ref, key) {
+final categoryProvider = StateNotifierProvider.autoDispose
+    .family<CategoryNotifier, AsyncValue<List<AlbumItem>>, CategoryKey>((
+      ref,
+      key,
+    ) {
       final repo = ref.watch(apiRepositoryProvider);
       // 分类数据在首次加载后保持存活，避免 Home 滚动出视口再滑回时重复请求。
       ref.keepAlive();
@@ -121,33 +119,29 @@ class CategoryNotifier extends ListPagedNotifier<AlbumItem> {
   );
 }
 
-final albumDetailProvider = FutureProvider.family<AlbumDetail, String>((
-  ref,
-  albumId,
-) async {
-  final repo = ref.watch(apiRepositoryProvider);
-  return repo.getAlbumDetail(albumId);
-});
+final albumDetailProvider = FutureProvider.autoDispose
+    .family<AlbumDetail, String>((ref, albumId) async {
+      final repo = ref.watch(apiRepositoryProvider);
+      return repo.getAlbumDetail(albumId);
+    });
 
-final photoDetailProvider = StreamProvider.family<PhotoDetail, String>((
-  ref,
-  photoId,
-) async* {
-  final repo = ref.watch(apiRepositoryProvider);
-  if (repo is DirectMangaRepository) {
-    final cached = await repo.getCachedPhotoDetail(photoId);
-    if (cached != null) {
-      yield cached;
-      try {
-        yield await repo.refreshPhotoDetail(photoId);
-      } catch (_) {
-        // 已经有本地 manifest 时，后台刷新失败不应该打断阅读。
+final photoDetailProvider = StreamProvider.autoDispose
+    .family<PhotoDetail, String>((ref, photoId) async* {
+      final repo = ref.watch(apiRepositoryProvider);
+      if (repo is DirectMangaRepository) {
+        final cached = await repo.getCachedPhotoDetail(photoId);
+        if (cached != null) {
+          yield cached;
+          try {
+            yield await repo.refreshPhotoDetail(photoId);
+          } catch (_) {
+            // 已经有本地 manifest 时，后台刷新失败不应该打断阅读。
+          }
+          return;
+        }
       }
-      return;
-    }
-  }
-  yield await repo.getPhotoDetail(photoId);
-});
+      yield await repo.getPhotoDetail(photoId);
+    });
 
 final favoritesProvider =
     StateNotifierProvider<FavoritesNotifier, AsyncValue<List<AlbumItem>>>((
@@ -157,10 +151,12 @@ final favoritesProvider =
       return FavoritesNotifier(repo);
     });
 
+/// 全量收藏 albumId 集合，独立于 [FavoritesNotifier] 的分页与搜索过滤状态。
 final favoriteAlbumIdsProvider = Provider<AsyncValue<Set<String>>>((ref) {
   final favoritesAsync = ref.watch(favoritesProvider);
+  final notifier = ref.read(favoritesProvider.notifier);
   return favoritesAsync.when(
-    data: (items) => AsyncValue.data({for (final item in items) item.albumId}),
+    data: (_) => AsyncValue.data(notifier.allFavoriteIds),
     loading: () => const AsyncValue.loading(),
     error: (e, st) => AsyncValue.error(e, st),
   );
@@ -171,8 +167,12 @@ class FavoritesNotifier extends StateNotifier<AsyncValue<List<AlbumItem>>> {
   int _page = 1;
   bool _loadingMore = false;
   bool _hasMore = true;
+  int _requestId = 0;
   String _query = '';
   List<AlbumItem> _allItems = [];
+  Set<String> _allFavoriteIds = const {};
+
+  Set<String> get allFavoriteIds => _allFavoriteIds;
 
   FavoritesNotifier(this.repo) : super(const AsyncValue.loading()) {
     load();
@@ -180,12 +180,14 @@ class FavoritesNotifier extends StateNotifier<AsyncValue<List<AlbumItem>>> {
 
   Future<void> load() async {
     if (!mounted) return;
+    _requestId += 1;
     _page = 1;
     _hasMore = true;
+    _loadingMore = false;
     _query = '';
     _allItems = [];
     state = const AsyncValue.loading();
-    await _fetchLocal(page: _page);
+    await _fetchLocal(page: _page, requestId: _requestId);
   }
 
   Future<void> refresh() => load();
@@ -208,17 +210,63 @@ class FavoritesNotifier extends StateNotifier<AsyncValue<List<AlbumItem>>> {
     _applyFilter();
   }
 
-  Future<void> loadMore() async {
-    if (_loadingMore || !_hasMore) return;
-    _loadingMore = true;
-    final nextPage = _page + 1;
-    await _fetchLocal(page: nextPage, append: true);
-    _loadingMore = false;
+  /// 就地同步单次收藏/取消收藏结果，无需销毁列表分页或搜索态。
+  void applyLocalToggle(
+    String albumId,
+    bool favorited, {
+    AlbumItem? item,
+  }) {
+    if (!mounted) return;
+    final nextIds = Set<String>.from(_allFavoriteIds);
+    if (favorited) {
+      nextIds.add(albumId);
+      if (item != null && !_allItems.any((e) => e.albumId == albumId)) {
+        _allItems = [item, ..._allItems];
+      }
+    } else {
+      nextIds.remove(albumId);
+      _allItems = _allItems.where((e) => e.albumId != albumId).toList();
+    }
+    _allFavoriteIds = Set.unmodifiable(nextIds);
+    _applyFilter();
   }
 
-  Future<void> _fetchLocal({required int page, bool append = false}) async {
+  Future<void> loadMore() async {
+    if (_loadingMore || !_hasMore) return;
+    final requestId = _requestId;
+    _loadingMore = true;
     try {
-      final results = await repo.getFavorites(page: page);
+      await _fetchLocal(
+        page: _page + 1,
+        append: true,
+        requestId: requestId,
+      );
+    } finally {
+      if (requestId == _requestId) {
+        _loadingMore = false;
+      }
+    }
+  }
+
+  Future<void> _fetchLocal({
+    required int page,
+    required int requestId,
+    bool append = false,
+  }) async {
+    try {
+      late final List<AlbumItem> results;
+      if (append) {
+        results = await repo.getFavorites(page: page);
+      } else {
+        final pageFuture = repo.getFavorites(page: page);
+        final idsFuture = repo.getFavoriteIds();
+        results = await pageFuture;
+        final ids = await idsFuture;
+        if (!mounted || requestId != _requestId) return;
+        _allFavoriteIds = Set.unmodifiable(ids);
+      }
+      if (!mounted || requestId != _requestId) return;
+
       if (results.isEmpty) {
         _hasMore = false;
       } else {
@@ -230,13 +278,17 @@ class FavoritesNotifier extends StateNotifier<AsyncValue<List<AlbumItem>>> {
       } else {
         _allItems = results;
       }
-      if (mounted) _applyFilter();
+      _applyFilter();
     } catch (e, st) {
-      if (mounted) state = AsyncValue.error(e, st);
+      if (!mounted || requestId != _requestId) return;
+      if (!append || !state.hasValue) {
+        state = AsyncValue.error(e, st);
+      }
     }
   }
 
   void _applyFilter() {
+    if (!mounted) return;
     if (_query.isEmpty) {
       state = AsyncValue.data(_allItems);
       return;
@@ -270,6 +322,7 @@ class RecentReadNotifier
   final MangaRepository _repo;
   String _query = '';
   Timer? _debounceTimer;
+  int _requestId = 0;
 
   RecentReadNotifier(this._repo) : super(const AsyncValue.loading()) {
     unawaited(load());
@@ -281,8 +334,10 @@ class RecentReadNotifier
     _query = '';
     _cancelDebounce();
     if (!mounted) return;
+    _requestId += 1;
+    final requestId = _requestId;
     state = const AsyncValue.loading();
-    await _fetch((repo) => repo.getRecentProgress());
+    await _fetch((repo) => repo.getRecentProgress(), requestId: requestId);
   }
 
   void search(String query) {
@@ -294,17 +349,26 @@ class RecentReadNotifier
       return;
     }
     _debounceTimer = Timer(const Duration(milliseconds: 300), () async {
-      await _fetch((repo) => repo.searchRecentProgress(trimmed));
+      _requestId += 1;
+      await _fetch(
+        (repo) => repo.searchRecentProgress(trimmed),
+        requestId: _requestId,
+      );
     });
   }
 
   Future<void> refresh() async {
     _cancelDebounce();
+    _requestId += 1;
+    final requestId = _requestId;
     final trimmed = _query.trim();
     if (trimmed.isEmpty) {
-      await _fetch((repo) => repo.getRecentProgress());
+      await _fetch((repo) => repo.getRecentProgress(), requestId: requestId);
     } else {
-      await _fetch((repo) => repo.searchRecentProgress(trimmed));
+      await _fetch(
+        (repo) => repo.searchRecentProgress(trimmed),
+        requestId: requestId,
+      );
     }
   }
 
@@ -315,13 +379,18 @@ class RecentReadNotifier
   }
 
   Future<void> _fetch(
-    Future<List<ReadingProgress>> Function(MangaRepository repo) fetch,
-  ) async {
+    Future<List<ReadingProgress>> Function(MangaRepository repo) fetch, {
+    required int requestId,
+  }) async {
     try {
       final results = await fetch(_repo);
-      if (mounted) state = AsyncValue.data(results);
+      if (mounted && requestId == _requestId) {
+        state = AsyncValue.data(results);
+      }
     } catch (e, st) {
-      if (mounted) state = AsyncValue.error(e, st);
+      if (mounted && requestId == _requestId) {
+        state = AsyncValue.error(e, st);
+      }
     }
   }
 
@@ -337,24 +406,22 @@ class RecentReadNotifier
   }
 }
 
-final albumProgressProvider =
-    FutureProvider.family<List<ReadingProgress>, String>((ref, albumId) async {
+final albumProgressProvider = FutureProvider.autoDispose
+    .family<List<ReadingProgress>, String>((ref, albumId) async {
       final repo = ref.watch(apiRepositoryProvider);
       return repo.getAlbumProgress(albumId);
     });
 
-final albumCommentsProvider =
-    StateNotifierProvider.family<
-      AlbumCommentsNotifier,
-      AsyncValue<CommentPage>,
-      String
-    >((ref, albumId) {
+final albumCommentsProvider = StateNotifierProvider.autoDispose
+    .family<AlbumCommentsNotifier, AsyncValue<CommentPage>, String>((
+      ref,
+      albumId,
+    ) {
       final repo = ref.watch(apiRepositoryProvider);
       return AlbumCommentsNotifier(repo, albumId);
     });
 
 class AlbumCommentsNotifier extends PagedListNotifier<CommentPage> {
-  /// 评论接口每页 10 条，用于判断 hasMore。
   static const _pageSize = 10;
 
   final MangaRepository repo;

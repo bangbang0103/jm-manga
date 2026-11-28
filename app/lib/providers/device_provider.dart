@@ -17,7 +17,13 @@ class DeviceIdNotifier extends StateNotifier<String?> {
   }
 
   Future<void> _load() async {
-    final existing = await SecureStorage.read(_key);
+    final result = await SecureStorage.readChecked(_key);
+    if (!mounted) return;
+    if (!result.ok) {
+      // 存储读取报错时不覆盖已有设备 ID，防止匿名收藏/进度与原 ownerKey 失联。
+      return;
+    }
+    final existing = result.value;
     if (existing != null && existing.isNotEmpty) {
       state = existing;
       return;
@@ -25,6 +31,7 @@ class DeviceIdNotifier extends StateNotifier<String?> {
 
     final generated = const Uuid().v4();
     await SecureStorage.write(_key, generated);
+    if (!mounted) return;
     state = generated;
   }
 }

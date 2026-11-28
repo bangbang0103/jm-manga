@@ -118,8 +118,10 @@ class _PagedReaderViewState extends State<PagedReaderView> {
             itemCount: widget.imageUrls.length,
             onPageChanged: (index) {
               _currentPage = index;
-              // 页面落定（或动画被打断后落到别的页）后，不再以旧动画目标为基准。
-              _animationTarget = null;
+              // 仅在到达预期目标页时才清除动画目标，避免连续快点跨越中间页时基准丢失。
+              if (_animationTarget == index) {
+                _animationTarget = null;
+              }
               widget.onPageChanged(index);
             },
             itemBuilder: (context, index) {

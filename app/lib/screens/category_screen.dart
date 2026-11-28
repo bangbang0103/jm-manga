@@ -11,6 +11,7 @@ import '../providers/repository_provider.dart';
 import '../utils/error_mapper.dart';
 import '../utils/favorite_action.dart';
 import '../widgets/animations/staggered_grid.dart';
+import '../widgets/error_placeholder.dart';
 import '../widgets/manga_cover_card.dart';
 
 class CategoryScreen extends ConsumerStatefulWidget {
@@ -123,8 +124,10 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     child: SizedBox(
                       height: constraints.maxHeight,
-                      child: Center(
-                        child: Text(mapErrorToUserMessage(e, l10n)),
+                      child: ErrorPlaceholder(
+                        message: mapErrorToUserMessage(e, l10n),
+                        onRetry: ref.read(categoryProvider(key).notifier).refresh,
+                        retryLabel: l10n.actionRetry,
                       ),
                     ),
                   ),
@@ -160,7 +163,7 @@ class _CategoryGrid extends ConsumerWidget {
     }
 
     final favoriteIdsAsync = ref.watch(favoriteAlbumIdsProvider);
-    final gridDensity = ref.watch(configProvider).gridDensity;
+    final gridDensity = ref.watch(configProvider.select((c) => c.gridDensity));
 
     return StaggeredGrid<AlbumItem>(
       items: items,

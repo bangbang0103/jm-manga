@@ -1,6 +1,6 @@
 import 'package:jm_manga/l10n/app_localizations.dart';
 
-String _asString(dynamic value) => value.toString();
+String _asString(dynamic value) => value?.toString() ?? '';
 
 String? _asStringNullable(dynamic value) => value?.toString();
 
@@ -73,7 +73,7 @@ class ReadingProgress {
     }
 
     final percent = pageCount != null && pageCount! > 0
-        ? ((imageIndex + 1) / pageCount! * 100).round()
+        ? ((imageIndex + 1) / pageCount! * 100).round().clamp(0, 100)
         : null;
 
     if (chapter != null && percent != null) {

@@ -33,7 +33,7 @@ class _PressableState extends State<Pressable>
     _controller = AnimationController(
       vsync: this,
       duration: widget.duration,
-      value: 1.0,
+      value: 0.0,
     );
     _scale = Tween<double>(begin: 1.0, end: widget.pressScale).animate(
       CurvedAnimation(parent: _controller, curve: Curves.easeOutQuad),
@@ -47,7 +47,7 @@ class _PressableState extends State<Pressable>
   }
 
   bool get _animationsDisabled {
-    return MediaQuery.of(context).disableAnimations;
+    return MediaQuery.disableAnimationsOf(context);
   }
 
   void _onTapDown(_) {

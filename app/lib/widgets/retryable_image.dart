@@ -66,13 +66,6 @@ class RetryableImageState extends State<RetryableImage> {
         final placeholder = ImageErrorPlaceholder(
           onRetry: widget.showRetryInPlaceholder ? retry : null,
         );
-        if (widget.showRetryInPlaceholder) {
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: retry,
-            child: SizedBox.expand(child: placeholder),
-          );
-        }
         return SizedBox.expand(child: placeholder);
       },
     );

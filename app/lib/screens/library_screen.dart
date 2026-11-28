@@ -16,6 +16,7 @@ import '../utils/error_mapper.dart';
 import '../utils/favorite_action.dart';
 import '../utils/top_toast.dart';
 import '../widgets/animations/staggered_grid.dart';
+import '../widgets/error_placeholder.dart';
 import '../widgets/loading_indicator.dart';
 import '../widgets/manga_cover_card.dart';
 
@@ -33,7 +34,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   late final TabController _tabController;
   bool _isSyncing = false;
 
-  // Recent read: search + batch delete + undo
+  // Favorite search + Recent read: search + batch delete + undo
+  final _favoriteSearchController = TextEditingController();
   final _recentSearchController = TextEditingController();
   bool _isEditingRecent = false;
   final Set<String> _selectedAlbumIds = <String>{};
@@ -59,6 +61,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   void dispose() {
     _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
+    _favoriteSearchController.dispose();
     _recentSearchController.dispose();
     super.dispose();
   }
@@ -185,19 +188,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
       }
 
       await notifier.delete(selectedSnapshot);
+      if (!mounted) return;
       ref.invalidate(homeRecentProgressProvider);
-      if (mounted) {
-        setState(() {
-          _lastDeleted = backup;
-          _showUndo = true;
-          _resetSelectionOnly();
-        });
-        TopToast.show(
-          context,
-          l10n.recentDeleted(_lastDeleted.length),
-          type: TopToastType.success,
-        );
+      for (final albumId in selectedSnapshot) {
+        ref.invalidate(albumProgressProvider(albumId));
       }
+      setState(() {
+        _lastDeleted = backup;
+        _showUndo = true;
+        _resetSelectionOnly();
+      });
+      TopToast.show(
+        context,
+        l10n.recentDeleted(_lastDeleted.length),
+        type: TopToastType.success,
+      );
     } catch (e) {
       if (mounted) {
         setState(() => _isDeleting = false);
@@ -230,15 +235,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
         }
       }
       await notifier.refresh();
+      if (!mounted) return;
       ref.invalidate(homeRecentProgressProvider);
-
-      if (mounted) {
-        setState(() {
-          _lastDeleted = {};
-          _showUndo = false;
-          _isDeleting = false;
-        });
+      for (final albumId in _lastDeleted.keys) {
+        ref.invalidate(albumProgressProvider(albumId));
       }
+
+      setState(() {
+        _lastDeleted = {};
+        _showUndo = false;
+        _isDeleting = false;
+      });
     } catch (e) {
       if (mounted) {
         setState(() => _isDeleting = false);
@@ -299,22 +306,47 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           if (_tabController.index == 0 && hasAccount)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: TextField(
-                decoration: InputDecoration(
-                  hintText: l10n.favoriteSearchHint,
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: TextButton(
-                    onPressed: _isSyncing ? null : _syncFavoritesWithFeedback,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _favoriteSearchController,
+                builder: (context, textValue, _) {
+                  return TextField(
+                    controller: _favoriteSearchController,
+                    decoration: InputDecoration(
+                      hintText: l10n.favoriteSearchHint,
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (textValue.text.isNotEmpty)
+                            IconButton(
+                              icon: const Icon(Icons.clear),
+                              onPressed: () {
+                                _favoriteSearchController.clear();
+                                favoritesNotifier.search('');
+                              },
+                            ),
+                          TextButton(
+                            onPressed: _isSyncing
+                                ? null
+                                : _syncFavoritesWithFeedback,
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                            ),
+                            child: Text(
+                              _isSyncing
+                                  ? l10n.favoriteSyncing
+                                  : l10n.favoriteSyncNow,
+                            ),
+                          ),
+                        ],
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    child: Text(
-                      _isSyncing ? l10n.favoriteSyncing : l10n.favoriteSyncNow,
-                    ),
-                  ),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onChanged: (value) => favoritesNotifier.search(value),
+                    onChanged: (value) => favoritesNotifier.search(value),
+                  );
+                },
               ),
             ),
           if (_tabController.index == 1)
@@ -372,13 +404,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                   onRefresh: _handleRecentRefresh,
                   coverUrlFor: (progress) => repo.coverUrl(progress.albumId),
                   titleFor: (progress) =>
-                      progress.title ?? 'Album ${progress.albumId}',
+                      progress.title ??
+                      l10n.albumFallbackTitle(progress.albumId),
                   badgeTextFor: (progress) => progress.localizedBadgeText(l10n),
                   albumIdFor: (progress) => progress.albumId,
                   routeFor: (progress) => '/album/${progress.albumId}',
                   itemForFavorite: (progress) => AlbumItem(
                     albumId: progress.albumId,
-                    title: progress.title ?? 'Album ${progress.albumId}',
+                    title:
+                        progress.title ??
+                        l10n.albumFallbackTitle(progress.albumId),
                     tags: const [],
                   ),
                   emptyMessage: _recentSearchController.text.trim().isEmpty
@@ -540,7 +575,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               ),
             );
           }
-          final gridDensity = ref.watch(configProvider).gridDensity;
+          final gridDensity = ref.watch(
+            configProvider.select((c) => c.gridDensity),
+          );
           return NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               if (onLoadMore != null &&
@@ -635,7 +672,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
             physics: const AlwaysScrollableScrollPhysics(),
             child: SizedBox(
               height: constraints.maxHeight,
-              child: Center(child: Text(mapErrorToUserMessage(e, l10n))),
+              child: ErrorPlaceholder(
+                message: mapErrorToUserMessage(e, l10n),
+                onRetry: onRefresh,
+                retryLabel: l10n.actionRetry,
+              ),
             ),
           ),
         ),

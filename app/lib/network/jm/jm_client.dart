@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -25,7 +27,8 @@ class JmClient {
   static const loginPath = '/login';
   static const favoritePath = '/favorite';
   static const forumPath = '/forum';
-  static const settingPath = '/setting';
+
+  static const _domainRetryCooldown = Duration(seconds: 60);
 
   final Dio dio;
   final TimestampProvider timestampProvider;
@@ -40,52 +43,16 @@ class JmClient {
   int _apiDomainIndex = 0;
   int _imageDomainIndex = 0;
   bool _domainsUpdated = false;
+  DateTime? _lastDomainUpdateFailedAt;
   bool _closed = false;
   Future<void>? _domainUpdateFuture;
   final _scrambleIdFutures = <String, Future<int>>{};
-  final List<Uri> _customApiUris;
-  final List<Uri> _customImageUris;
 
   JmDomainConfig get domains => _currentDomainConfig();
 
   List<String> get apiDomains => _apiDomains;
 
   List<String> get imageDomains => _imageDomains;
-
-  Set<String> get customApiHosts => _customApiUris.map((u) => u.host).toSet();
-
-  Set<String> get customImageHosts =>
-      _customImageUris.map((u) => u.host).toSet();
-
-  /// Mapping from custom image domain host to its full configured URI.
-  ///
-  /// Used by the image service to rebuild image URLs for each custom domain
-  /// during domain racing, preserving the original scheme, host and port.
-  Map<String, Uri> get customImageUriByHost => {
-    for (final uri in _customImageUris) uri.host: uri,
-  };
-
-  /// Parse a list of domain strings into URIs and return their hosts.
-  static Iterable<String> _parseHosts(List<String> domains) {
-    return domains.map(Uri.parse).map((u) => u.host);
-  }
-
-  /// Merge [preferred] domains with [fallback] domains, keeping preferred first
-  /// and removing duplicates while preserving order.
-  static List<String> _mergeDomains(
-    Iterable<String> preferred,
-    Iterable<String> fallback,
-  ) {
-    final result = <String>[];
-    final seen = <String>{};
-    for (final domain in preferred) {
-      if (seen.add(domain)) result.add(domain);
-    }
-    for (final domain in fallback) {
-      if (seen.add(domain)) result.add(domain);
-    }
-    return result;
-  }
 
   int get currentApiDomainIndex => _apiDomainIndex;
 
@@ -102,37 +69,21 @@ class JmClient {
     JmDomainUpdater? domainUpdater,
     bool autoUpdateDomains = true,
     String? proxyUrl,
-    List<String> customApiDomains = const <String>[],
-    List<String> customImageDomains = const <String>[],
   }) : dio = dio ?? Dio(),
        timestampProvider =
            timestampProvider ??
            (() => DateTime.now().millisecondsSinceEpoch ~/ 1000),
        // ignore: prefer_initializing_formals
        _domainUpdater = domainUpdater,
-       // Keep the public API name readable while storing the private flag.
        // ignore: prefer_initializing_formals
        _autoUpdateDomains = autoUpdateDomains,
-       _customApiUris = List.unmodifiable(
-         customApiDomains.map(Uri.parse).toList(),
-       ),
-       _customImageUris = List.unmodifiable(
-         customImageDomains.map(Uri.parse).toList(),
-       ),
        _apiDomains = List.unmodifiable(
-         _mergeDomains(
-           _parseHosts(customApiDomains),
-           domains?.apiDomains ?? JmConstants.apiDomains,
-         ),
+         _dedupeDomains(domains?.apiDomains ?? JmConstants.apiDomains),
        ),
        _imageDomains = List.unmodifiable(
-         _mergeDomains(
-           _parseHosts(customImageDomains),
-           domains?.imageDomains ?? JmConstants.imageDomains,
-         ),
+         _dedupeDomains(domains?.imageDomains ?? JmConstants.imageDomains),
        ) {
     this.dio.interceptors.add(_JmLoggingInterceptor());
-    // 尽量复用连接：长连接 + 合理超时。
     this.dio.options = this.dio.options.copyWith(
       connectTimeout: const Duration(seconds: 8),
       receiveTimeout: const Duration(seconds: 15),
@@ -142,92 +93,94 @@ class JmClient {
     configureDioProxy(this.dio, proxyUrl);
   }
 
+  static List<String> _dedupeDomains(Iterable<String> domains) {
+    final result = <String>[];
+    final seen = <String>{};
+    for (final domain in domains) {
+      final trimmed = domain.trim();
+      if (trimmed.isNotEmpty && seen.add(trimmed)) {
+        result.add(trimmed);
+      }
+    }
+    return result;
+  }
+
   /// 确保域名列表已经过动态更新。
   ///
-  /// 首次调用时会从域名服务器拉取最新可用域名并缓存；后续调用直接返回。
-  /// 该方法由 [JmClient] 内部在发起请求前自动调用，也可由外部提前预加载。
-  /// 构造时设置 [autoUpdateDomains] 为 false 可禁用自动更新。
+  /// 首次调用时会从域名服务器拉取最新可用域名并缓存；若上次全部失败，
+  /// 经过 [_domainRetryCooldown] 后允许重试。
   Future<void> ensureDomainsUpdated() async {
     if (_domainsUpdated || !_autoUpdateDomains) return;
+    final failedAt = _lastDomainUpdateFailedAt;
+    if (failedAt != null &&
+        DateTime.now().difference(failedAt) < _domainRetryCooldown) {
+      return;
+    }
 
-    // 所有首次请求共享同一次域名更新，避免在更新完成前就用 fallback 域名并发请求。
     _domainUpdateFuture ??= _fetchDomainConfigOnce();
     await _domainUpdateFuture;
   }
 
   Future<void> _fetchDomainConfigOnce() async {
+    final ownsUpdater = _domainUpdater == null;
     final updater = _domainUpdater ?? JmDomainUpdater(dio: dio);
     try {
       final config = await updater.fetchDomainConfig();
       _applyDomainConfig(config);
+      if (updater.lastFetchUsedFallback) {
+        _lastDomainUpdateFailedAt = DateTime.now();
+      } else {
+        _domainsUpdated = true;
+        _lastDomainUpdateFailedAt = null;
+      }
     } catch (_) {
-      // 动态更新失败不影响既有回退域名，错误已在 updater 内记录。
-      // 保留 fallback 域名继续尝试，避免首次请求直接崩溃。
+      _lastDomainUpdateFailedAt = DateTime.now();
     } finally {
-      _domainsUpdated = true;
+      if (ownsUpdater) {
+        updater.close();
+      }
       _domainUpdateFuture = null;
     }
   }
 
   void _applyDomainConfig(JmDomainConfig config) {
-    // 自定义域名优先；动态更新返回的官方域名作为兜底，避免自定义节点异常时完全不可用。
     if (config.apiDomains.isNotEmpty) {
-      _apiDomains = List.unmodifiable(
-        _mergeDomains(_customApiUris.map((u) => u.host), config.apiDomains),
-      );
+      _apiDomains = List.unmodifiable(_dedupeDomains(config.apiDomains));
       _apiDomainIndex = 0;
     }
     if (config.imageDomains.isNotEmpty) {
-      _imageDomains = List.unmodifiable(
-        _mergeDomains(_customImageUris.map((u) => u.host), config.imageDomains),
-      );
+      _imageDomains = List.unmodifiable(_dedupeDomains(config.imageDomains));
       _imageDomainIndex = 0;
     }
   }
 
   JmDomainConfig _currentDomainConfig() {
-    final apiScheme = _apiDomainIndex < _customApiUris.length
-        ? _customApiUris[_apiDomainIndex].scheme
-        : 'https';
     return JmDomainConfig(
       apiDomains: [_apiDomains[_apiDomainIndex]],
       imageDomains: [_imageDomains[_imageDomainIndex]],
-      scheme: apiScheme,
+      scheme: 'https',
     );
   }
 
   Uri _buildApiUri(
     String path, {
+    String? host,
     Map<String, Object?> queryParameters = const {},
   }) {
-    if (_apiDomainIndex < _customApiUris.length) {
-      return _customApiUris[_apiDomainIndex].replace(
-        path: path,
-        queryParameters: JmDomainConfig.cleanQuery(queryParameters),
-      );
-    }
-    return domains.apiUri(path, queryParameters: queryParameters);
+    final normalizedPath = path.startsWith('/') ? path : '/$path';
+    return Uri(
+      scheme: 'https',
+      host: host ?? _apiDomains[_apiDomainIndex],
+      path: normalizedPath,
+      queryParameters: JmDomainConfig.cleanQuery(queryParameters),
+    );
   }
 
   String _buildImageUrl(
     String path, {
     Map<String, Object?> queryParameters = const {},
   }) {
-    if (_imageDomainIndex < _customImageUris.length) {
-      return _customImageUris[_imageDomainIndex]
-          .replace(
-            path: path,
-            queryParameters: JmDomainConfig.cleanQuery(queryParameters),
-          )
-          .toString();
-    }
     return domains.imageUri(path, queryParameters: queryParameters).toString();
-  }
-
-  bool _canSwitchApiDomain() => _apiDomainIndex + 1 < _apiDomains.length;
-
-  void _switchApiDomain() {
-    _advanceDomainOrReset();
   }
 
   Map<String, String> headersFor(String path, int timestamp) {
@@ -282,18 +235,12 @@ class JmClient {
     _cookies.clear();
   }
 
-  /// 内部 Dio 是否已通过 [close] 关闭。
   @visibleForTesting
   bool get isClosed => _closed;
 
-  /// 关闭内部 Dio，释放连接池中的空闲连接。
-  ///
-  /// 配置变更导致 repository 重建时由 provider 的 dispose 钩子调用，
-  /// 避免旧实例的连接长期累积。关闭后该实例不应再发起请求。
   void close() {
     if (_closed) return;
     _closed = true;
-    // force: false，让在途请求正常完成，仅拒绝新请求。
     dio.close();
   }
 
@@ -309,8 +256,9 @@ class JmClient {
       'o': 'mr',
       't': 'a',
     });
-    if (data['redirect_aid'] != null) {
-      final album = await getAlbum(data['redirect_aid'].toString());
+    final redirectAid = data['redirect_aid']?.toString().trim() ?? '';
+    if (redirectAid.isNotEmpty && redirectAid != '0') {
+      final album = await getAlbum(redirectAid);
       return JmSearchPage(
         total: 1,
         items: [JmListItem(id: album.id, title: album.title, tags: album.tags)],
@@ -381,9 +329,11 @@ class JmClient {
       }
     } on JmNotFoundException {
       rethrow;
-    } on JmApiException {
+    } on JmApiException catch (e) {
+      if (e.isLoginRequired) rethrow;
       return getComicRead(chapterId);
-    } on DioException {
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401) rethrow;
       return getComicRead(chapterId);
     }
   }
@@ -394,26 +344,14 @@ class JmClient {
     return JmChapter.fromComicReadJson(data);
   }
 
-  /// 请求 `/setting` 并将下发的 `img_host` 收录到图床域名列表首位（自定义域名之后）。
-  Future<Map<String, dynamic>> fetchSetting() async {
-    final data = await _getDecodedJson(settingPath, const {});
-    registerImageDomain(data['img_host']?.toString());
-    return data;
-  }
-
-  /// 将最新图床域名去重并置前加入图片域名列表，保留自定义域名的最高优先级。
+  /// 将最新图床域名去重并置前加入图片域名列表。
   String? registerImageDomain(String? imgHost) {
     final raw = imgHost?.trim() ?? '';
     if (raw.isEmpty) return null;
     final parsed = Uri.tryParse(raw.contains('://') ? raw : 'https://$raw');
     final host = parsed?.host.trim() ?? '';
     if (host.isEmpty) return null;
-    _imageDomains = List.unmodifiable(
-      _mergeDomains(
-        _customImageUris.map((u) => u.host),
-        [host, ..._imageDomains],
-      ),
-    );
+    _imageDomains = List.unmodifiable(_dedupeDomains([host, ..._imageDomains]));
     _imageDomainIndex = 0;
     return host;
   }
@@ -472,14 +410,16 @@ class JmClient {
 
   Future<String> getScramblePage(String chapterId) async {
     await ensureDomainsUpdated();
-    final timestamp = timestampProvider();
-    final options = Options(
-      headers: headersFor(chapterViewTemplatePath, timestamp),
-    );
-
-    while (true) {
-      final uri = uriFor(
+    final candidates = _orderedApiDomains();
+    for (var i = 0; i < candidates.length; i++) {
+      final host = candidates[i];
+      final timestamp = timestampProvider();
+      final options = Options(
+        headers: headersFor(chapterViewTemplatePath, timestamp),
+      );
+      final uri = _buildApiUri(
         chapterViewTemplatePath,
+        host: host,
         queryParameters: {
           'id': chapterId,
           'mode': 'vertical',
@@ -489,19 +429,22 @@ class JmClient {
       );
       try {
         final response = await dio.getUri<String>(uri, options: options);
+        _recordApiDomainSuccess(host);
         return response.data ?? '';
       } on DioException catch (e) {
-        if (_shouldRetryRequest(e) && _canSwitchApiDomain()) {
+        final hasNext = i + 1 < candidates.length;
+        if (_shouldRetryRequest(e) && hasNext) {
+          _recordApiDomainFailure(host);
           globalLogger.w(
-            'JM domain failover: ${_apiDomains[_apiDomainIndex]} failed '
-            '(${e.response?.statusCode ?? e.type}), trying ${_apiDomains[_apiDomainIndex + 1]}',
+            'JM domain failover: $host failed '
+            '(${e.response?.statusCode ?? e.type}), trying ${candidates[i + 1]}',
           );
-          _switchApiDomain();
           continue;
         }
         rethrow;
       }
     }
+    throw StateError('No API domains configured');
   }
 
   Future<int> getScrambleId(String chapterId) async {
@@ -513,7 +456,7 @@ class JmClient {
     try {
       return await future;
     } catch (_) {
-      _scrambleIdFutures.remove(chapterId);
+      unawaited(_scrambleIdFutures.remove(chapterId));
       rethrow;
     }
   }
@@ -549,16 +492,18 @@ class JmClient {
     Map<String, Object?>? data,
   }) async {
     await ensureDomainsUpdated();
-    if (_apiDomainFailCounts.isNotEmpty) {
-      _apiDomainIndex = _pickBestApiDomainIndex();
-    }
-    var attempts = 0;
+    final isNonIdempotent = method == 'POST' && path == favoritePath;
     const maxAttempts = 5;
+    final triedHosts = <String>{};
 
-    while (attempts < maxAttempts) {
-      attempts++;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      final host = _pickBestApiDomain(exclude: triedHosts);
       final timestamp = timestampProvider();
-      final uri = uriFor(path, queryParameters: queryParameters);
+      final uri = _buildApiUri(
+        path,
+        host: host,
+        queryParameters: queryParameters,
+      );
       final options = Options(headers: headersFor(path, timestamp));
       try {
         late final Response<dynamic> response;
@@ -574,6 +519,7 @@ class JmClient {
           response = await dio.getUri<dynamic>(uri, options: options);
         }
         _captureCookies(response);
+        _recordApiDomainSuccess(host);
         final envelope = _responseAsMap(response.data);
         final code = _asInt(envelope['code']);
         if (code != 200) {
@@ -586,47 +532,53 @@ class JmClient {
         final encodedData = envelope['data'];
         if (encodedData is List) {
           // JM 对不存在/已下架的本子或章节返回 data: []（code 仍为 200）。
-          // 这是确定性结果，跨域名重试无意义，直接抛出让 UI 明确提示。
           throw const JmNotFoundException();
         }
         if (encodedData is! String) {
-          throw FormatException('JM API response is missing encrypted data');
+          throw const FormatException('JM API response is missing encrypted data');
         }
         final decoded = JmCrypto.decodeResponseData(encodedData, timestamp);
-        return jsonDecode(_cleanJsonText(decoded)) as Map<String, dynamic>;
+        final parsed = jsonDecode(_cleanJsonText(decoded));
+        if (parsed is! Map) {
+          throw const FormatException('JM API decrypted payload is not a JSON object');
+        }
+        return parsed.cast<String, dynamic>();
       } on DioException catch (e) {
-        if (!_shouldRetryRequest(e) || attempts >= maxAttempts) {
+        final allowRetry =
+            _shouldRetryRequest(e) &&
+            !(isNonIdempotent && e.type == DioExceptionType.receiveTimeout);
+        if (!allowRetry || attempt >= maxAttempts) {
           rethrow;
         }
-        final failedHost = _apiDomains[_apiDomainIndex];
-        _recordApiDomainFailure(failedHost);
-        _advanceDomainOrReset();
+        triedHosts.add(host);
+        _recordApiDomainFailure(host);
         globalLogger.w(
-          'JM request retry $attempts/$maxAttempts: '
-          '$failedHost failed '
-          '(${e.response?.statusCode ?? e.type})',
+          'JM request retry $attempt/$maxAttempts: '
+          '$host failed (${e.response?.statusCode ?? e.type})',
         );
+        if (_apiDomains.length <= 1) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
       } on FormatException catch (e) {
-        if (attempts >= maxAttempts) {
+        if (isNonIdempotent || attempt >= maxAttempts) {
           globalLogger.e(
-            'JM API response is not valid JSON after $maxAttempts attempts: ${e.message}',
+            'JM API response is not valid JSON after $attempt attempts: ${e.message}',
           );
-          throw JmApiException(
+          throw const JmApiException(
             code: 502,
             message: 'JM API returned an invalid response, please retry later',
           );
         }
-        final failedHost = _apiDomains[_apiDomainIndex];
-        _recordApiDomainFailure(failedHost);
-        _advanceDomainOrReset();
+        triedHosts.add(host);
+        _recordApiDomainFailure(host);
         globalLogger.w(
-          'JM request retry $attempts/$maxAttempts: '
-          '$failedHost returned invalid response (${e.message})',
+          'JM request retry $attempt/$maxAttempts: '
+          '$host returned invalid response (${e.message})',
         );
       }
     }
 
-    throw JmApiException(
+    throw const JmApiException(
       code: 502,
       message: 'JM API request failed after $maxAttempts attempts',
     );
@@ -635,41 +587,62 @@ class JmClient {
   static bool _shouldRetryRequest(DioException e) {
     final status = e.response?.statusCode;
     if (status != null) {
-      if (status == 404 || status == 403 || status >= 500) return true;
+      if (status == 404 ||
+          status == 403 ||
+          status == 408 ||
+          status == 429 ||
+          status >= 500) {
+        return true;
+      }
     }
     return e.type == DioExceptionType.connectionError ||
         e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.receiveTimeout ||
         e.type == DioExceptionType.sendTimeout ||
-        (e.type == DioExceptionType.unknown && e.error is FormatException);
+        (e.type == DioExceptionType.unknown &&
+            (e.error is FormatException ||
+                e.error is SocketException ||
+                e.error is HttpException ||
+                e.error is HandshakeException));
+  }
+
+  List<String> _orderedApiDomains() {
+    final indexed = _apiDomains.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final failCompare = (_apiDomainFailCounts[a.value] ?? 0).compareTo(
+        _apiDomainFailCounts[b.value] ?? 0,
+      );
+      return failCompare != 0 ? failCompare : a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => e.value).toList();
   }
 
   void _recordApiDomainFailure(String host) {
     _apiDomainFailCounts[host] = (_apiDomainFailCounts[host] ?? 0) + 1;
   }
 
-  int _pickBestApiDomainIndex({int? excludeIndex}) {
-    var bestIndex = 0;
-    var bestFailures = 1 << 30;
-    for (var i = 0; i < _apiDomains.length; i++) {
-      if (excludeIndex != null && _apiDomains.length > 1 && i == excludeIndex) {
-        continue;
-      }
-      final failures = _apiDomainFailCounts[_apiDomains[i]] ?? 0;
-      if (failures < bestFailures) {
-        bestFailures = failures;
-        bestIndex = i;
-      }
+  void _recordApiDomainSuccess(String host) {
+    _apiDomainFailCounts.remove(host);
+    final idx = _apiDomains.indexOf(host);
+    if (idx >= 0) {
+      _apiDomainIndex = idx;
     }
-    return bestIndex;
   }
 
-  void _advanceDomainOrReset() {
-    if (_apiDomains.length <= 1) {
-      _apiDomainIndex = 0;
-      return;
+  String _pickBestApiDomain({Set<String> exclude = const {}}) {
+    final ordered = _orderedApiDomains();
+    for (final host in ordered) {
+      if (!exclude.contains(host)) {
+        final idx = _apiDomains.indexOf(host);
+        if (idx >= 0) _apiDomainIndex = idx;
+        return host;
+      }
     }
-    _apiDomainIndex = _pickBestApiDomainIndex(excludeIndex: _apiDomainIndex);
+    // 若所有域名都在本轮尝试过，重置排除集合并选最健康节点。
+    final fallback = ordered.first;
+    final idx = _apiDomains.indexOf(fallback);
+    if (idx >= 0) _apiDomainIndex = idx;
+    return fallback;
   }
 
   static String _cleanJsonText(String text) {
@@ -683,12 +656,24 @@ class JmClient {
   void _captureCookies(Response<dynamic> response) {
     final values = response.headers[_setCookieHeader] ?? const [];
     for (final value in values) {
-      final cookie = value.split(';').first;
+      final segments = value.split(';');
+      final cookie = segments.first.trim();
       final separator = cookie.indexOf('=');
       if (separator <= 0) continue;
-      _cookies[cookie.substring(0, separator)] = cookie.substring(
-        separator + 1,
-      );
+      final name = cookie.substring(0, separator).trim();
+      final val = cookie.substring(separator + 1).trim();
+      if (name.isEmpty) continue;
+      final isDeleted =
+          val.isEmpty ||
+          val == 'deleted' ||
+          segments.skip(1).any(
+            (attr) => attr.trim().toLowerCase() == 'max-age=0',
+          );
+      if (isDeleted) {
+        _cookies.remove(name);
+      } else {
+        _cookies[name] = val;
+      }
     }
   }
 
@@ -696,8 +681,15 @@ class JmClient {
     if (data is Map<String, dynamic>) {
       return data;
     }
+    if (data is Map) {
+      return data.cast<String, dynamic>();
+    }
     if (data is String) {
-      return jsonDecode(_cleanJsonText(data)) as Map<String, dynamic>;
+      final decoded = jsonDecode(_cleanJsonText(data));
+      if (decoded is Map) {
+        return decoded.cast<String, dynamic>();
+      }
+      throw const FormatException('JM API envelope is not a JSON object');
     }
     throw FormatException(
       'Unsupported JM API response type: ${data.runtimeType}',
@@ -730,8 +722,6 @@ class JmApiException implements Exception {
 }
 
 /// 请求的资源不存在或已下架（JM 返回 code=200 但 data 为 []）。
-///
-/// 与网络/解析错误不同，这是服务端的确定性应答，不应重试或切换域名。
 class JmNotFoundException implements Exception {
   const JmNotFoundException();
 
@@ -739,31 +729,15 @@ class JmNotFoundException implements Exception {
   String toString() => 'JmNotFoundException: resource not found or removed';
 }
 
-/// 域名更新失败时抛出，便于上层区分是网络问题还是 JM API 业务错误。
-class JmDomainUpdateException implements Exception {
-  final String message;
-  final StackTrace? stackTrace;
-
-  const JmDomainUpdateException(this.message, [this.stackTrace]);
-
-  @override
-  String toString() => 'JmDomainUpdateException: $message';
-}
-
 /// JM 直连请求的日志拦截器。
-///
-/// 把请求/响应/异常写入 [globalLogger]，方便在设置页的统一日志里排查。
 class _JmLoggingInterceptor extends Interceptor {
   static const _startKey = 'jm_req_start_ms';
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     options.extra[_startKey] = DateTime.now().millisecondsSinceEpoch;
-    final tokenparam =
-        options.headers['tokenparam'] ?? options.headers['Tokenparam'];
-    globalLogger.d(
-      'JM REQ ${options.method} ${options.uri} (tokenparam=$tokenparam)',
-    );
+    final sanitizedUri = _redactUri(options.uri);
+    globalLogger.d('JM REQ ${options.method} $sanitizedUri');
     handler.next(options);
   }
 
@@ -772,14 +746,15 @@ class _JmLoggingInterceptor extends Interceptor {
     final req = response.requestOptions;
     final elapsed = _elapsedMs(req);
     final srvTs = response.headers.value('X-JM-Timestamp');
-    if (kReleaseMode) {
+    final sanitizedUri = _redactUri(req.uri);
+    if (kReleaseMode || req.uri.path == JmClient.loginPath) {
       globalLogger.d(
-        'JM RES ${req.method} ${req.uri} -> ${response.statusCode} (${elapsed}ms, srv_ts=$srvTs)',
+        'JM RES ${req.method} $sanitizedUri -> ${response.statusCode} (${elapsed}ms, srv_ts=$srvTs)',
       );
     } else {
       final body = _formatResponseBody(response.data);
       globalLogger.d(
-        'JM RES ${req.method} ${req.uri} -> ${response.statusCode} (${elapsed}ms, srv_ts=$srvTs)\n'
+        'JM RES ${req.method} $sanitizedUri -> ${response.statusCode} (${elapsed}ms, srv_ts=$srvTs)\n'
         'BODY: $body',
       );
     }
@@ -791,15 +766,16 @@ class _JmLoggingInterceptor extends Interceptor {
     final req = err.requestOptions;
     final status = err.response?.statusCode;
     final elapsed = _elapsedMs(req);
-    if (kReleaseMode) {
+    final sanitizedUri = _redactUri(req.uri);
+    if (kReleaseMode || req.uri.path == JmClient.loginPath) {
       globalLogger.e(
-        'JM ERR ${req.method} ${req.uri} -> ${status ?? err.type} (${elapsed}ms)',
+        'JM ERR ${req.method} $sanitizedUri -> ${status ?? err.type} (${elapsed}ms)',
         error: err.message,
       );
     } else {
       final body = _formatResponseBody(err.response?.data);
       globalLogger.e(
-        'JM ERR ${req.method} ${req.uri} -> ${status ?? err.type} (${elapsed}ms)\n'
+        'JM ERR ${req.method} $sanitizedUri -> ${status ?? err.type} (${elapsed}ms)\n'
         'BODY: $body',
         error: err.message,
         stackTrace: err.stackTrace,
@@ -808,9 +784,15 @@ class _JmLoggingInterceptor extends Interceptor {
     handler.next(err);
   }
 
+  Uri _redactUri(Uri uri) {
+    if (!uri.queryParameters.containsKey('search_query')) return uri;
+    final redacted = Map<String, String>.from(uri.queryParameters);
+    redacted['search_query'] = '***';
+    return uri.replace(queryParameters: redacted);
+  }
+
   String _formatResponseBody(dynamic data) {
     if (data == null) return '<empty>';
-    // 非 final：try 中赋值失败后 catch 需要再次赋值。
     String raw;
     if (data is Map || data is List) {
       try {
@@ -821,24 +803,25 @@ class _JmLoggingInterceptor extends Interceptor {
     } else {
       raw = data.toString();
     }
-    // 日志会落盘且可导出分享：先脱敏再截断，避免泄露凭据或刷爆日志文件。
     return _truncateForLog(_redactSensitiveFields(raw));
   }
 
-  /// 响应体日志的最大长度，超出部分截断。
   static const _maxBodyLogLength = 500;
 
-  /// 匹配 JSON 键值对或 Header/Cookie 形式出现的敏感字段，值统一打码。
-  static final _sensitiveFieldPattern = RegExp(
-    '(("?)(?:password|passwd|cookie|set-cookie|authorization|token|session|uid|avs)\\2\\s*[:=]\\s*"?)(?:Bearer\\s+)?([^"&,\\s}]+)',
+  static final _quotedSensitivePattern = RegExp(
+    r'((?:^|[\s,{&;?])"?(?:password|passwd|cookie|set-cookie|authorization|jwttoken|jwt|token|session|uid|avs|s)"?\s*[:=]\s*")(?:Bearer\s+)?[^"\r\n]*',
+    caseSensitive: false,
+  );
+
+  static final _unquotedSensitivePattern = RegExp(
+    r'((?:^|[\s,{&;?])"?(?:password|passwd|cookie|set-cookie|authorization|jwttoken|jwt|token|session|uid|avs|s)"?\s*[:=]\s*)(?:Bearer\s+)?[^"&,;\s}\r\n]+',
     caseSensitive: false,
   );
 
   static String _redactSensitiveFields(String text) {
-    return text.replaceAllMapped(
-      _sensitiveFieldPattern,
-      (match) => '${match[1]}***',
-    );
+    return text
+        .replaceAllMapped(_quotedSensitivePattern, (m) => '${m[1]}***')
+        .replaceAllMapped(_unquotedSensitivePattern, (m) => '${m[1]}***');
   }
 
   static String _truncateForLog(String body) {

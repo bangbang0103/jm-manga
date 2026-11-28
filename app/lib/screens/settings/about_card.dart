@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../l10n/app_localizations.dart';
@@ -11,7 +10,6 @@ import '../../models/app_update_info.dart';
 import '../../providers/app_update_provider.dart';
 import '../../utils/error_mapper.dart';
 import '../../utils/top_toast.dart';
-import 'update_detail_screen.dart';
 
 class AboutCard extends ConsumerWidget {
   final String? deviceId;
@@ -21,10 +19,26 @@ class AboutCard extends ConsumerWidget {
   static const _gitHubUrl = 'https://github.com/bangbang0103/jm-manga';
   static const _issuesUrl = '$_gitHubUrl/issues/new';
 
-  Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<void> _openUrl(BuildContext context, String url) async {
+    final uri = Uri.tryParse(url);
+    final isHttp =
+        uri != null &&
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.isNotEmpty;
+    var launched = false;
+    if (isHttp) {
+      try {
+        launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } catch (_) {
+        launched = false;
+      }
+    }
+    if (!launched && context.mounted) {
+      TopToast.show(
+        context,
+        AppLocalizations.of(context)!.openLinkFailed,
+        type: TopToastType.error,
+      );
     }
   }
 
@@ -45,11 +59,7 @@ class AboutCard extends ConsumerWidget {
   }
 
   Future<void> _openUpdateDetail(BuildContext context, AppUpdateInfo info) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (context) => UpdateDetailScreen(info: info),
-      ),
-    );
+    await context.push('/update-detail', extra: info);
   }
 
   Future<void> _handleVersionTap(
@@ -66,8 +76,8 @@ class AboutCard extends ConsumerWidget {
     final notifier = ref.read(appUpdateProvider.notifier);
     await notifier.checkForUpdates(silent: false);
 
-    final updated = ref.read(appUpdateProvider);
     if (!context.mounted) return;
+    final updated = ref.read(appUpdateProvider);
 
     if (updated.error != null) {
       TopToast.show(
@@ -95,6 +105,7 @@ class AboutCard extends ConsumerWidget {
     final l10n = AppLocalizations.of(context)!;
     final id = deviceId;
     final updateState = ref.watch(appUpdateProvider);
+    final packageInfoAsync = ref.watch(packageInfoProvider);
 
     return Card(
       child: Column(
@@ -102,41 +113,38 @@ class AboutCard extends ConsumerWidget {
           ListTile(
             leading: const Icon(Icons.info_outline),
             title: Text(l10n.aboutVersion),
-            trailing: FutureBuilder<PackageInfo>(
-              future: PackageInfo.fromPlatform(),
-              builder: (context, snapshot) {
-                if (updateState.isChecking) {
-                  return const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  );
-                }
-                final version = snapshot.data?.version ?? '...';
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (updateState.hasUpdate) ...[
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.error,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                    ],
-                    Text(
-                      'v$version',
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+            trailing: () {
+              if (updateState.isChecking) {
+                return const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                );
+              }
+              final version = packageInfoAsync.valueOrNull?.version ?? '...';
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (updateState.hasUpdate) ...[
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: theme.colorScheme.error,
+                        shape: BoxShape.circle,
                       ),
                     ),
+                    const SizedBox(width: 6),
                   ],
-                );
-              },
-            ),
+                  Text(
+                    'v$version',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              );
+            }(),
             onTap: () => _handleVersionTap(context, ref, updateState),
           ),
           if (id != null && id.isNotEmpty)
@@ -161,13 +169,13 @@ class AboutCard extends ConsumerWidget {
             leading: const Icon(Icons.code),
             title: Text(l10n.aboutGitHub),
             trailing: const Icon(Icons.open_in_new),
-            onTap: () => _openUrl(_gitHubUrl),
+            onTap: () => _openUrl(context, _gitHubUrl),
           ),
           ListTile(
             leading: const Icon(Icons.feedback_outlined),
             title: Text(l10n.aboutFeedback),
             trailing: const Icon(Icons.open_in_new),
-            onTap: () => _openUrl(_issuesUrl),
+            onTap: () => _openUrl(context, _issuesUrl),
           ),
           ListTile(
             leading: const Icon(Icons.help_outline),

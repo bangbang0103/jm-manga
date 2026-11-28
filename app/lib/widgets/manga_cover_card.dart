@@ -33,6 +33,15 @@ class _MangaCoverCardState extends State<MangaCoverCard> {
   bool _hasError = false;
   bool _isRetrying = false;
 
+  @override
+  void didUpdateWidget(covariant MangaCoverCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageProvider != widget.imageProvider) {
+      _hasError = false;
+      _isRetrying = false;
+    }
+  }
+
   void _onError() {
     if (mounted && !_hasError) {
       setState(() {
@@ -115,7 +124,9 @@ class _MangaCoverCardState extends State<MangaCoverCard> {
             Positioned(
               bottom: 12,
               left: 12,
-              right: 12,
+              right: (_hasError && widget.onFavorite != null)
+                  ? 96
+                  : ((_hasError || widget.onFavorite != null) ? 56 : 12),
               child: Text(
                 widget.title,
                 style: theme.textTheme.labelLarge?.copyWith(
@@ -163,12 +174,12 @@ class _MangaCoverCardState extends State<MangaCoverCard> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(20),
                           onTap: _retryImage,
-                          child: const Padding(
-                            padding: EdgeInsets.all(8),
+                          child: Padding(
+                            padding: const EdgeInsets.all(8),
                             child: Icon(
                               Icons.refresh,
                               size: 20,
-                              color: Colors.white,
+                              color: theme.colorScheme.onSurface,
                             ),
                           ),
                         ),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:developer' as developer;
 
 import 'package:flutter/foundation.dart';
@@ -50,10 +51,11 @@ class LogEntry {
 class AppLogger extends ChangeNotifier {
   static const _maxInMemory = 500;
 
-  final List<LogEntry> _entries = [];
-  final _storage = createAppLogStorage();
+  final ListQueue<LogEntry> _entries = ListQueue<LogEntry>();
+  final _storage = AppLogStorage();
   bool _initialized = false;
-  LogLevel minLevel = kReleaseMode ? LogLevel.warning : LogLevel.debug;
+  bool _notifyScheduled = false;
+  LogLevel minLevel = kDebugMode ? LogLevel.debug : LogLevel.info;
 
   List<LogEntry> get entries => List.unmodifiable(_entries);
 
@@ -63,18 +65,44 @@ class AppLogger extends ChangeNotifier {
     _initialized = true;
   }
 
+  Future<void> flush() => _storage.flush();
+
+  static final _quotedSecretPattern = RegExp(
+    r'((?:^|[\s,{&;?])"?(?:password|passwd|cookie|set-cookie|authorization|jwttoken|jwt|token|session|avs)"?\s*[:=]\s*")(?:Bearer\s+)?[^"\r\n]*',
+    caseSensitive: false,
+  );
+  static final _unquotedSecretPattern = RegExp(
+    r'((?:^|[\s,{&;?])(?:password|passwd|cookie|set-cookie|authorization|jwttoken|jwt|token|session|avs)\s*[:=]\s*)(?:Bearer\s+)?[^"&,;\s}\r\n]+',
+    caseSensitive: false,
+  );
+
+  static String _redact(String input) {
+    return input
+        .replaceAllMapped(_quotedSecretPattern, (m) => '${m[1]}***')
+        .replaceAllMapped(_unquotedSecretPattern, (m) => '${m[1]}***');
+  }
+
   void _write(LogEntry entry) {
     final buffer = StringBuffer()
       ..write('[${entry.formattedTime}] ')
       ..write('[${entry.level.label}] ')
-      ..writeln(entry.message);
+      ..writeln(_redact(entry.message));
     if (entry.error != null) {
-      buffer.writeln('ERROR_OBJECT: ${entry.error}');
+      buffer.writeln('ERROR_OBJECT: ${_redact(entry.error.toString())}');
     }
     if (entry.stackTrace != null) {
       buffer.writeln(entry.stackTrace);
     }
     _storage.append(buffer.toString());
+  }
+
+  void _scheduleNotify() {
+    if (_notifyScheduled) return;
+    _notifyScheduled = true;
+    scheduleMicrotask(() {
+      _notifyScheduled = false;
+      notifyListeners();
+    });
   }
 
   void _emit(
@@ -88,22 +116,25 @@ class AppLogger extends ChangeNotifier {
     final entry = LogEntry(
       time: DateTime.now(),
       level: level,
-      message: message,
+      message: _redact(message),
       error: error,
       stackTrace: stackTrace,
     );
-    _entries.add(entry);
-    if (_entries.length > _maxInMemory) {
-      _entries.removeAt(0);
+    _entries.addLast(entry);
+    while (_entries.length > _maxInMemory) {
+      _entries.removeFirst();
     }
     _write(entry);
+    if (level == LogLevel.error) {
+      unawaited(_storage.flush());
+    }
     developer.log(
-      message,
+      entry.message,
       name: 'JM Manga',
       error: error,
       stackTrace: stackTrace,
     );
-    notifyListeners();
+    _scheduleNotify();
   }
 
   void d(String message, {Object? error, StackTrace? stackTrace}) =>
@@ -124,14 +155,20 @@ class AppLogger extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 将当前内存中的日志导出到临时文件并返回路径。
+  /// 将落盘日志与内存日志导出到临时文件并返回路径。
   Future<String> exportToTempFile() async {
+    final persisted = await _storage.readAllPersisted();
+    if (persisted.trim().isNotEmpty) {
+      return _storage.export(_redact(persisted));
+    }
     final buffer = StringBuffer();
     for (final entry in _entries) {
       buffer.write('[${entry.formattedTime}] ');
       buffer.write('[${entry.level.label}] ');
-      buffer.writeln(entry.message);
-      if (entry.error != null) buffer.writeln('ERROR_OBJECT: ${entry.error}');
+      buffer.writeln(_redact(entry.message));
+      if (entry.error != null) {
+        buffer.writeln('ERROR_OBJECT: ${_redact(entry.error.toString())}');
+      }
       if (entry.stackTrace != null) buffer.writeln(entry.stackTrace);
     }
     return _storage.export(buffer.toString());

@@ -36,9 +36,12 @@ class JmImageMetadata {
       isCover = false;
     } else if (albumsIndex >= 0 && albumsIndex + 1 < segments.length) {
       // 封面图：/media/albums/{aid}{size}.jpg
-      final rawId = segments[albumsIndex + 1].split('_').first;
+      final segment = segments[albumsIndex + 1];
+      final dot = segment.lastIndexOf('.');
+      final stem = dot > 0 ? segment.substring(0, dot) : segment;
+      final rawId = stem.split('_').first;
       photoId = int.tryParse(rawId) ?? 0;
-      filename = segments[albumsIndex + 1];
+      filename = segment;
       isCover = true;
     } else {
       throw FormatException('Unsupported JM image url: $url');

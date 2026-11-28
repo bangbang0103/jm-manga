@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 class SecureStorage {
   static const _androidOptions = AndroidOptions(
     encryptedSharedPreferences: true,
+    resetOnError: true,
   );
   static const _iosOptions = IOSOptions(
     accessibility: KeychainAccessibility.first_unlock_this_device,
@@ -25,13 +26,22 @@ class SecureStorage {
 
   static FlutterSecureStorage get instance => _instance;
 
-  static Future<String?> read(String key) async {
+  /// 读取键并明确区分“读取成功（含键不存在）”与“存储后端报错”。
+  static Future<({String? value, bool ok})> readChecked(String key) async {
     try {
-      return await _instance.read(key: key);
-    } catch (e, st) {
-      debugPrint('SecureStorage read failed: $e\n$st');
-      return null;
+      final value = await _instance.read(key: key);
+      return (value: value, ok: true);
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('SecureStorage read failed (${e.runtimeType})');
+      }
+      return (value: null, ok: false);
     }
+  }
+
+  static Future<String?> read(String key) async {
+    final result = await readChecked(key);
+    return result.value;
   }
 
   static Future<void> write(String key, String? value) async {
@@ -41,16 +51,20 @@ class SecureStorage {
       } else {
         await _instance.write(key: key, value: value);
       }
-    } catch (e, st) {
-      debugPrint('SecureStorage write failed: $e\n$st');
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('SecureStorage write failed (${e.runtimeType})');
+      }
     }
   }
 
   static Future<void> delete(String key) async {
     try {
       await _instance.delete(key: key);
-    } catch (e, st) {
-      debugPrint('SecureStorage delete failed: $e\n$st');
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('SecureStorage delete failed (${e.runtimeType})');
+      }
     }
   }
 }

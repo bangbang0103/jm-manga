@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 /// 应用主题，基于 icon.png 的暖橙/奶油/珊瑚色系设计。
 abstract class AppTheme {
   static const fontFamily = 'MapleMonoNormalCN';
+  static const fontFamilyFallback = <String>[
+    'PingFang SC',
+    'Hiragino Sans GB',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    'Noto Sans SC',
+    'sans-serif',
+  ];
 
   static ThemeData dark() => _buildTheme(brightness: Brightness.dark);
 
@@ -11,7 +19,6 @@ abstract class AppTheme {
   static ThemeData _buildTheme({required Brightness brightness}) {
     final isDark = brightness == Brightness.dark;
 
-    // 从 icon.png 提取的核心色板
     const primaryOrange = Color(0xFFF5922F);
     const primaryOrangeLight = Color(0xFFFFB85C);
     const primaryOrangeDark = Color(0xFFC25E00);
@@ -46,6 +53,8 @@ abstract class AppTheme {
         ? primaryOrangeDark
         : const Color(0xFFFFD8A8);
     final onPrimary = isDark ? const Color(0xFF2B1200) : onPrimaryBrown;
+    final onPrimaryContainer =
+        isDark ? const Color(0xFFFFE6CC) : onPrimaryBrown;
 
     final secondary = isDark ? secondaryCoralLight : secondaryCoral;
     final secondaryContainer = isDark
@@ -54,11 +63,29 @@ abstract class AppTheme {
     final onSecondary = isDark
         ? const Color(0xFF2B0A05)
         : const Color(0xFF5A1A10);
+    final onSecondaryContainer = isDark
+        ? const Color(0xFFFFDAD4)
+        : const Color(0xFF410E06);
 
     final tertiary = isDark ? tertiaryGoldLight : tertiaryGold;
     final onTertiary = isDark
         ? const Color(0xFF3D2E00)
         : const Color(0xFF5A4500);
+    final tertiaryContainer = isDark
+        ? const Color(0xFF564200)
+        : const Color(0xFFFFE8B0);
+    final onTertiaryContainer = isDark
+        ? const Color(0xFFFFE8B0)
+        : const Color(0xFF453400);
+
+    final error = isDark ? const Color(0xFFFFB4AB) : const Color(0xFFBA1A1A);
+    final onError = isDark ? const Color(0xFF690005) : Colors.white;
+    final errorContainer = isDark
+        ? const Color(0xFF93000A)
+        : const Color(0xFFFFDAD6);
+    final onErrorContainer = isDark
+        ? const Color(0xFFFFDAD6)
+        : const Color(0xFF410002);
 
     final onSurface = isDark
         ? const Color(0xFFF5E6D3)
@@ -72,27 +99,30 @@ abstract class AppTheme {
       brightness: brightness,
       useMaterial3: true,
       fontFamily: fontFamily,
+      fontFamilyFallback: fontFamilyFallback,
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: primary,
         onPrimary: onPrimary,
         primaryContainer: primaryContainer,
-        onPrimaryContainer: onPrimary,
+        onPrimaryContainer: onPrimaryContainer,
         secondary: secondary,
         onSecondary: onSecondary,
         secondaryContainer: secondaryContainer,
-        onSecondaryContainer: const Color(0xFFFFF2F0),
+        onSecondaryContainer: onSecondaryContainer,
         tertiary: tertiary,
         onTertiary: onTertiary,
-        tertiaryContainer: const Color(0xFFFFE8B0),
-        onTertiaryContainer: const Color(0xFF6B5300),
-        error: const Color(0xFFFFB4AB),
-        onError: const Color(0xFF690005),
-        errorContainer: const Color(0xFF93000A),
-        onErrorContainer: const Color(0xFFFFDAD6),
+        tertiaryContainer: tertiaryContainer,
+        onTertiaryContainer: onTertiaryContainer,
+        error: error,
+        onError: onError,
+        errorContainer: errorContainer,
+        onErrorContainer: onErrorContainer,
         surface: surface,
         onSurface: onSurface,
+        surfaceContainerLow: surfaceContainerLow,
         surfaceContainer: surfaceContainer,
+        surfaceContainerHigh: surfaceContainerHigh,
         surfaceContainerHighest: surfaceVariant,
         onSurfaceVariant: onSurfaceVariant,
         outline: outline,
@@ -199,14 +229,14 @@ abstract class AppTheme {
           color: onSurface,
         ),
         labelLarge: TextStyle(
-          fontSize: 12,
+          fontSize: 13,
           fontWeight: FontWeight.w600,
           height: 1.0,
           color: onSurface,
         ),
         labelMedium: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
           height: 1.0,
           color: onSurface,
         ),

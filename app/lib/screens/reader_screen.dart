@@ -35,21 +35,25 @@ class ReaderScreen extends ConsumerStatefulWidget {
 class _ReaderScreenState extends ConsumerState<ReaderScreen>
     with WidgetsBindingObserver {
   late final ValueNotifier<bool> _toolbarVisible;
+  late final ProviderContainer _container;
+  late final MangaRepository _repo;
+
   String? _albumId;
   int _currentIndex = 0;
   bool _hasFinished = false;
+  bool _dirtyProgress = false;
   Timer? _syncTimer;
   Future<void>? _pendingSync;
   final List<GlobalKey> _imageKeys = [];
   final ScrollController _scrollController = ScrollController();
   final ValueNotifier<int> _visibilityTick = ValueNotifier<int>(0);
-  late final MangaRepository _repo;
   int _lastPreloadedIndex = -1;
   int _lastPreloadedTargetWidth = 0;
   bool _visibilityCheckScheduled = false;
   String? _pageStatePhotoId;
   String? _resumeAppliedForPhotoId;
   int _resumeAttempts = 0;
+  bool _resumeJumpActive = false;
   static const double _fallbackAspectRatio = 0.7;
   double _fallbackItemExtent = 400;
   List<double> _estimatedItemExtents = const [];
@@ -59,19 +63,29 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   ReaderMode _readerMode = ReaderMode.scroll;
   bool _needsScrollJump = false;
 
+  final Map<String, String> _titleForAlbum = {};
+  final Map<String, int> _episodeIndexForAlbum = {};
+  final Map<String, int> _pageCountForAlbum = {};
+
   @override
   void initState() {
     super.initState();
     _toolbarVisible = ValueNotifier<bool>(true);
-    _repo = ref.read(apiRepositoryProvider);
+    _container = ProviderScope.containerOf(context, listen: false);
+    _repo = _container.read(apiRepositoryProvider);
     WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     _syncTimer?.cancel();
-    // 退出时尽量把待发送的进度 flush 出去（fire-and-forget，但已在 onPopInvoked 中等待过）。
-    (_pendingSync ?? _syncCurrentProgress());
+    if (_dirtyProgress) {
+      unawaited(
+        (_pendingSync ?? Future<void>.value()).whenComplete(
+          _syncCurrentProgress,
+        ),
+      );
+    }
     _toolbarVisible.dispose();
     _visibilityTick.dispose();
     _scrollController.dispose();
@@ -81,36 +95,49 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // App 进入后台或关闭前 flush 一次进度，降低被系统杀进程时丢失的风险。
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _flushSync();
+      unawaited(_flushSync());
     }
   }
 
   Future<void> _flushSync() async {
     _syncTimer?.cancel();
-    await _syncCurrentProgress();
+    if (_pendingSync != null) {
+      await _pendingSync;
+    }
+    if (_dirtyProgress) {
+      await _syncCurrentProgress();
+    }
   }
 
   void _invalidateAlbum() {
     final albumId = _albumId;
     if (albumId == null) return;
-    ref.invalidate(albumDetailProvider(albumId));
-    ref.invalidate(albumProgressProvider(albumId));
+    _container.invalidate(albumDetailProvider(albumId));
+    _container.invalidate(albumProgressProvider(albumId));
+    _container.invalidate(homeRecentProgressProvider);
   }
 
-  void _openChapter(String? photoId, ReaderInitialData initialData) {
+  Future<void> _openChapter(String? photoId, AlbumDetail album) async {
     if (photoId == null || photoId.isEmpty) return;
-    context.replace('/reader/$photoId', extra: initialData);
+    await _flushSync();
+    _invalidateAlbum();
+    List<ReadingProgress> latestProgress = const [];
+    try {
+      latestProgress = await _repo.getAlbumProgress(album.albumId);
+    } catch (_) {}
+    if (!mounted) return;
+    context.replace(
+      '/reader/$photoId',
+      extra: ReaderInitialData(album: album, progressList: latestProgress),
+    );
   }
 
   void _toggleReaderMode() {
     final next = _readerMode == ReaderMode.paged
         ? ReaderMode.scroll
         : ReaderMode.paged;
-    // 切回滚动模式时 ListView 会从头构建，需要跳回当前页；
-    // 重置尝试次数，避免复用进入章节时已消耗的 resume 额度导致跳页失效。
     if (next == ReaderMode.scroll) {
       _needsScrollJump = true;
       _resumeAttempts = 0;
@@ -122,27 +149,44 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     List<ReadingProgress> progressList,
     String photoId,
   ) {
-    try {
-      return progressList.firstWhere((p) => p.photoId == photoId);
-    } catch (_) {
-      return null;
+    for (final p in progressList) {
+      if (p.photoId == photoId) return p;
     }
+    return null;
   }
 
-  void _scheduleResume(String photoId, int imageIndex, int pageCount) {
+  void _scheduleResume(
+    String photoId,
+    int imageIndex,
+    int pageCount, {
+    bool isFinished = false,
+  }) {
     if (_resumeAppliedForPhotoId == photoId) return;
     final target = resumeTargetIndex(imageIndex, pageCount);
     if (target == null) return;
     _resumeAppliedForPhotoId = photoId;
     _resumeAttempts = 0;
     _currentIndex = target;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _resumeToIndex(target));
+    _hasFinished = isFinished || isFinishedPage(target, pageCount);
+    _dirtyProgress = true;
+    _scheduleSync();
+    if (_readerMode == ReaderMode.scroll && target > 0) {
+      _resumeJumpActive = true;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _resumeToIndex(target),
+      );
+    }
   }
 
   void _resumeToIndex(int index) {
-    // 翻页模式由 PagedReaderView 根据 targetIndex 自行跳页。
-    if (_readerMode == ReaderMode.paged) return;
-    if (!mounted || !isResumableIndex(index, _imageKeys.length)) return;
+    if (_readerMode == ReaderMode.paged) {
+      _resumeJumpActive = false;
+      return;
+    }
+    if (!mounted || !isResumableIndex(index, _imageKeys.length)) {
+      _resumeJumpActive = false;
+      return;
+    }
 
     final keyContext = _imageKeys[index].currentContext;
     if (keyContext != null) {
@@ -151,11 +195,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         duration: Duration.zero,
         alignment: 0,
       );
+      _resumeJumpActive = false;
+      _scheduleVisibilityCheck();
       return;
     }
 
-    // 目标 item 还没被 ListView 构建出来（通常因为图片未加载）。
-    // 先按已知图片比例估算偏移量，等下一帧再尝试 ensureVisible。
     if (_scrollController.hasClients && canAttemptResumeJump(_resumeAttempts)) {
       _resumeAttempts += 1;
       final targetOffset = estimatedOffsetForIndex(
@@ -168,6 +212,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _resumeToIndex(index),
       );
+    } else {
+      _resumeJumpActive = false;
     }
   }
 
@@ -178,6 +224,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final state = _progressState;
     if (state == null) return;
 
+    _dirtyProgress = false;
     final future = _repo.syncProgress(
       ReadingProgress(
         albumId: albumId,
@@ -194,7 +241,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     try {
       await future;
     } catch (_) {
-      // 进度同步失败不应影响阅读器退出；已由日志/拦截器处理。
+      // 进度同步失败不应影响阅读器退出。
     } finally {
       if (_pendingSync == future) {
         _pendingSync = null;
@@ -203,6 +250,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   void _scheduleSync() {
+    _dirtyProgress = true;
     _syncTimer?.cancel();
     _syncTimer = Timer(readerProgressSyncDebounce, _syncCurrentProgress);
   }
@@ -212,6 +260,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     required int preloadCount,
     required int targetImageWidth,
   }) {
+    if (!mounted) return;
     if (_currentIndex == _lastPreloadedIndex &&
         targetImageWidth == _lastPreloadedTargetWidth) {
       return;
@@ -266,6 +315,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     ReaderPageVisibility visibility, {
     required int pageCount,
   }) {
+    if (_resumeJumpActive) return;
     if (!isValidPageIndex(visibility.index, pageCount)) return;
     updateVisiblePages(_visiblePages, visibility);
 
@@ -295,10 +345,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     if (!mounted || !aspectRatio.isFinite || aspectRatio <= 0) return;
     final previous = _imageAspectRatios[url];
     if (previous != null && (previous - aspectRatio).abs() < 0.001) return;
-    setState(() {
-      _imageAspectRatios[url] = aspectRatio;
-    });
-    _scheduleVisibilityCheck();
+    _imageAspectRatios[url] = aspectRatio;
   }
 
   void _preparePageState(PhotoDetail photo) {
@@ -316,7 +363,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _lastPreloadedTargetWidth = 0;
     if (_resumeAppliedForPhotoId != photo.photoId) {
       _currentIndex = 0;
-      _hasFinished = false;
+      _hasFinished = isFinishedPage(0, photo.imageUrls.length);
+      if (photo.imageUrls.isNotEmpty) {
+        _scheduleSync();
+      }
     }
   }
 
@@ -331,11 +381,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
       pageCount: _pageCountForAlbum[albumId],
     );
   }
-
-  // 用于在 build 外同步进度时保存当前章节的只读派生信息。
-  final Map<String, String> _titleForAlbum = {};
-  final Map<String, int> _episodeIndexForAlbum = {};
-  final Map<String, int> _pageCountForAlbum = {};
 
   @override
   Widget build(BuildContext context) {
@@ -361,7 +406,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     return PopScope(
       onPopInvokedWithResult: (didPop, result) async {
-        // 先等待最后一次进度同步完成，再刷新外部列表，避免退出时进度丢失。
         await _flushSync();
         _invalidateAlbum();
       },
@@ -384,17 +428,18 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             }
 
             if (albumAsync == null) {
-              // Already handled by the initialData branch above.
               return const SizedBox.shrink();
             }
 
             return albumAsync.when(
               data: (album) {
-                final progressList =
-                    ref
-                        .watch(albumProgressProvider(album.albumId))
-                        .valueOrNull ??
-                    [];
+                final progressAsync = ref.watch(
+                  albumProgressProvider(album.albumId),
+                );
+                if (progressAsync.isLoading && !progressAsync.hasValue) {
+                  return const AppLoadingIndicator(size: 28);
+                }
+                final progressList = progressAsync.valueOrNull ?? const [];
                 return _buildReaderContent(
                   context,
                   ref,
@@ -436,15 +481,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final screenWidth = mediaQuery.size.width;
     final targetImageWidth = (screenWidth * mediaQuery.devicePixelRatio)
         .toInt();
-    // 以常见竖版漫画宽高比 0.7 做初始估算；图片加载后会用真实比例修正。
     _updateEstimatedItemExtents(photo.imageUrls, screenWidth);
     final preloadCount = ref.read(configProvider).preloadCount;
-    final readerMode = ref.watch(configProvider).readerMode;
+    final readerMode = ref.watch(configProvider.select((c) => c.readerMode));
     _readerMode = readerMode;
-    final initialData = ReaderInitialData(
-      album: album,
-      progressList: progressList,
-    );
 
     if (_albumId != album.albumId) {
       _albumId = album.albumId;
@@ -457,6 +497,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
         photo.photoId,
         savedProgress.imageIndex,
         photo.imageUrls.length,
+        isFinished: savedProgress.isFinished,
       );
     }
 
@@ -473,26 +514,27 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final hasPrev = currentIndex > 0;
     final hasNext = currentIndex >= 0 && currentIndex < episodes.length - 1;
     final prevPhotoId = hasPrev
-        ? episodes[currentIndex - 1]['photo_id'] as String?
+        ? episodes[currentIndex - 1]['photo_id']?.toString()
         : null;
     final nextPhotoId = hasNext
-        ? episodes[currentIndex + 1]['photo_id'] as String?
+        ? episodes[currentIndex + 1]['photo_id']?.toString()
         : null;
 
     _preparePageState(photo);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _preloadImages(
         photo.imageUrls,
         preloadCount: preloadCount,
         targetImageWidth: targetImageWidth,
       );
-      // 从翻页模式切回滚动模式后，ListView 从头构建，跳回当前页。
       if (readerMode == ReaderMode.scroll && _needsScrollJump) {
         _needsScrollJump = false;
+        _resumeJumpActive = _currentIndex > 0;
         _resumeToIndex(_currentIndex);
       }
-      if (mounted) _visibilityTick.value += 1;
+      _visibilityTick.value += 1;
     });
 
     final toolbar = ValueListenableBuilder<bool>(
@@ -506,8 +548,8 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           hasFinished: _hasFinished,
           hasPrevious: hasPrev,
           hasNext: hasNext,
-          onPrevious: () => _openChapter(prevPhotoId, initialData),
-          onNext: () => _openChapter(nextPhotoId, initialData),
+          onPrevious: () => _openChapter(prevPhotoId, album),
+          onNext: () => _openChapter(nextPhotoId, album),
           album: album,
           isFavorite: isFavorite,
           readerMode: readerMode,

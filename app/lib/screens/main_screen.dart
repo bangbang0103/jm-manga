@@ -2,9 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 
 import '../core/theme/app_shadows.dart';
 import '../providers/account_provider.dart';
@@ -29,6 +29,7 @@ class MainScreen extends ConsumerStatefulWidget {
 }
 
 class _MainScreenState extends ConsumerState<MainScreen> {
+  final GlobalKey _indexedStackKey = GlobalKey();
   late int _currentIndex;
   late final Set<int> _loadedIndexes;
 
@@ -41,13 +42,13 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 
   void _initUpdateCheck() {
-    // 更新检查面向 Android APK 发布包，桌面端跳过。
     if (isDesktopPlatform) return;
     unawaited(_checkForUpdates());
   }
 
   Future<void> _checkForUpdates() async {
-    final packageInfo = await PackageInfo.fromPlatform();
+    final packageInfo = await ref.read(packageInfoProvider.future);
+    if (!mounted) return;
     final notifier = ref.read(appUpdateProvider.notifier);
     notifier.setCurrentVersion(packageInfo.version);
     await notifier.checkForUpdates(silent: true);
@@ -65,6 +66,16 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     }
   }
 
+  String _uriForTab(int index) {
+    return switch (index) {
+      0 => '/?tab=home',
+      1 => '/?tab=rankings',
+      2 => '/?tab=library',
+      3 => '/?tab=settings',
+      _ => '/',
+    };
+  }
+
   void _onTap(int index) {
     setState(() {
       _currentIndex = index;
@@ -73,6 +84,7 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     if (index == 2) {
       ref.read(librarySignalProvider.notifier).state++;
     }
+    GoRouter.maybeOf(context)?.go(_uriForTab(index));
   }
 
   Future<bool> _confirmExit() async {
@@ -102,10 +114,14 @@ class _MainScreenState extends ConsumerState<MainScreen> {
     final l10n = AppLocalizations.of(context)!;
     ref.listen(selectedAccountProvider, (previous, next) {
       if (next == null || next.isAnonymous) return;
-      final lastSync = ref.read(lastAccountSwitchSyncProvider);
+      final syncMap = ref.read(lastAccountSwitchSyncProvider);
+      final lastSync = syncMap[next.id];
       final now = DateTime.now();
       if (lastSync != null && now.difference(lastSync).inSeconds < 60) return;
-      ref.read(lastAccountSwitchSyncProvider.notifier).state = now;
+      ref.read(lastAccountSwitchSyncProvider.notifier).state = {
+        ...syncMap,
+        next.id: now,
+      };
       unawaited(
         ref
             .read(favoritesProvider.notifier)
@@ -127,7 +143,12 @@ class _MainScreenState extends ConsumerState<MainScreen> {
           : const SizedBox.shrink(),
     ];
 
-    // 宽屏（横屏/桌面窗口）使用 NavigationRail，窄屏保持底部导航。
+    final indexedStack = IndexedStack(
+      key: _indexedStackKey,
+      index: _currentIndex,
+      children: pages,
+    );
+
     final isWide = MediaQuery.sizeOf(context).width >= 840;
 
     final scaffold = Scaffold(
@@ -138,8 +159,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                   selectedIndex: _currentIndex,
                   onDestinationSelected: _onTap,
                   labelType: NavigationRailLabelType.all,
-                  // 与底部导航一致：不用指示器，仅靠图标激活态与颜色表达选中，
-                  // 切换时带淡入淡出过渡。
                   useIndicator: false,
                   destinations: [
                     for (final (index, item) in [
@@ -174,12 +193,10 @@ class _MainScreenState extends ConsumerState<MainScreen> {
                   ],
                 ),
                 const VerticalDivider(thickness: 1, width: 1),
-                Expanded(
-                  child: IndexedStack(index: _currentIndex, children: pages),
-                ),
+                Expanded(child: indexedStack),
               ],
             )
-          : IndexedStack(index: _currentIndex, children: pages),
+          : indexedStack,
       bottomNavigationBar: isWide
           ? null
           : Container(
@@ -217,7 +234,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
             ),
     );
 
-    // 桌面端没有系统返回键，退出确认只适用于移动端。
     if (isDesktopPlatform) {
       return scaffold;
     }
@@ -236,7 +252,6 @@ class _MainScreenState extends ConsumerState<MainScreen> {
   }
 }
 
-/// 宽屏导航的图标：选中态切换时淡入淡出，对齐底部导航的图标激活动效。
 class _AnimatedNavIcon extends StatelessWidget {
   final IconData outlinedIcon;
   final IconData filledIcon;
@@ -262,7 +277,6 @@ class _AnimatedNavIcon extends StatelessWidget {
   }
 }
 
-/// 宽屏导航的标签：字体与底部导航一致（labelMedium），颜色随选中态过渡。
 class _AnimatedNavLabel extends StatelessWidget {
   final String text;
   final bool selected;

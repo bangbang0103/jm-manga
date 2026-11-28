@@ -11,6 +11,7 @@ void main() {
         FlutterSecureStorage.setMockInitialValues({
           'jm_account_password_abc': 'secret',
           'jm_session_cookies_alice': '{"AVS":"x"}',
+          'jm_session_jwt_alice': 'jwt-token',
         });
 
         await AccountSecretStore.clearAccountSecrets(
@@ -20,6 +21,7 @@ void main() {
         const storage = FlutterSecureStorage();
         expect(await storage.read(key: 'jm_account_password_abc'), isNull);
         expect(await storage.read(key: 'jm_session_cookies_alice'), isNull);
+        expect(await storage.read(key: 'jm_session_jwt_alice'), isNull);
       },
     );
 

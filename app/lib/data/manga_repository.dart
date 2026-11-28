@@ -35,6 +35,8 @@ abstract interface class MangaRepository {
 
   Future<List<AlbumItem>> getFavorites({String folderId = '0', int page = 1});
 
+  Future<Set<String>> getFavoriteIds();
+
   Future<Map<String, dynamic>> syncFavorites({
     String folderId = '0',
     int page = 1,

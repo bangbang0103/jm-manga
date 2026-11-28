@@ -11,7 +11,9 @@ import '../providers/repository_provider.dart';
 import '../utils/error_mapper.dart';
 import '../utils/favorite_action.dart';
 import '../widgets/animations/staggered_grid.dart';
+import '../widgets/error_placeholder.dart';
 import '../widgets/manga_cover_card.dart';
+import '../widgets/pill_selector.dart';
 import '../widgets/ranking_badge.dart';
 
 class RankingsScreen extends ConsumerStatefulWidget {
@@ -131,10 +133,17 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
           preferredSize: const Size.fromHeight(48),
           child: Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: _PeriodSelector(
-              periods: _periods,
-              selected: _type,
-              onSelected: _onTypeChanged,
+            child: IgnorePointer(
+              ignoring: _order != 'mv',
+              child: Opacity(
+                opacity: _order == 'mv' ? 1.0 : 0.45,
+                child: PillSelector<String>(
+                  values: _periods,
+                  selected: _type,
+                  labelFor: (period) => _periodLabel(l10n, period),
+                  onSelected: _onTypeChanged,
+                ),
+              ),
             ),
           ),
         ),
@@ -170,72 +179,6 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
                 : _CategoryGridBody(category: _category, order: _order),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _PeriodSelector extends StatelessWidget {
-  final List<String> periods;
-  final String selected;
-  final ValueChanged<String?> onSelected;
-
-  const _PeriodSelector({
-    required this.periods,
-    required this.selected,
-    required this.onSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final l10n = AppLocalizations.of(context)!;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(28),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: periods.map((period) {
-          final isSelected = period == selected;
-          return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(24),
-              child: InkWell(
-                onTap: () => onSelected(period),
-                borderRadius: BorderRadius.circular(24),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? theme.colorScheme.primary
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: Text(
-                    _RankingsScreenState._periodLabel(l10n, period),
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: isSelected
-                          ? theme.colorScheme.onPrimary
-                          : theme.colorScheme.onSurface,
-                      fontWeight: isSelected
-                          ? FontWeight.bold
-                          : FontWeight.normal,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
       ),
     );
   }
@@ -358,7 +301,7 @@ class _RankingGridBody extends ConsumerWidget {
     final notifier = ref.read(rankingsProvider(key).notifier);
 
     return RefreshIndicator(
-      onRefresh: () async => notifier.refresh(),
+      onRefresh: notifier.refresh,
       child: asyncItems.when(
         data: (items) {
           return NotificationListener<ScrollNotification>(
@@ -386,7 +329,11 @@ class _RankingGridBody extends ConsumerWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             child: SizedBox(
               height: constraints.maxHeight,
-              child: Center(child: Text(mapErrorToUserMessage(e, l10n))),
+              child: ErrorPlaceholder(
+                message: mapErrorToUserMessage(e, l10n),
+                onRetry: notifier.refresh,
+                retryLabel: l10n.actionRetry,
+              ),
             ),
           ),
         ),
@@ -409,7 +356,7 @@ class _CategoryGridBody extends ConsumerWidget {
     final notifier = ref.read(categoryProvider(key).notifier);
 
     return RefreshIndicator(
-      onRefresh: () async => notifier.refresh(),
+      onRefresh: notifier.refresh,
       child: asyncItems.when(
         data: (items) {
           return NotificationListener<ScrollNotification>(
@@ -437,7 +384,11 @@ class _CategoryGridBody extends ConsumerWidget {
             physics: const AlwaysScrollableScrollPhysics(),
             child: SizedBox(
               height: constraints.maxHeight,
-              child: Center(child: Text(mapErrorToUserMessage(e, l10n))),
+              child: ErrorPlaceholder(
+                message: mapErrorToUserMessage(e, l10n),
+                onRetry: notifier.refresh,
+                retryLabel: l10n.actionRetry,
+              ),
             ),
           ),
         ),
@@ -469,7 +420,7 @@ class _RankingGrid extends ConsumerWidget {
 
     final favoriteIdsAsync = ref.watch(favoriteAlbumIdsProvider);
 
-    final gridDensity = ref.watch(configProvider).gridDensity;
+    final gridDensity = ref.watch(configProvider.select((c) => c.gridDensity));
     return StaggeredGrid<AlbumItem>(
       items: items,
       gridDelegate: coverGridDelegate(gridDensity),
@@ -534,7 +485,7 @@ class _CategoryGrid extends ConsumerWidget {
 
     final favoriteIdsAsync = ref.watch(favoriteAlbumIdsProvider);
 
-    final gridDensity = ref.watch(configProvider).gridDensity;
+    final gridDensity = ref.watch(configProvider.select((c) => c.gridDensity));
     return StaggeredGrid<AlbumItem>(
       items: items,
       gridDelegate: coverGridDelegate(gridDensity),

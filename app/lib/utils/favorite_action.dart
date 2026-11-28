@@ -16,9 +16,16 @@ Future<void> toggleFavoriteAction(
 }) async {
   final l10n = AppLocalizations.of(context)!;
   final service = ref.read(favoriteServiceProvider);
+  final favoritesNotifier = ref.read(favoritesProvider.notifier);
+  final effectiveItem =
+      item ?? AlbumItem(albumId: albumId, title: albumId, tags: const []);
   try {
-    final favorited = await service.toggle(
-      item ?? AlbumItem(albumId: albumId, title: albumId, tags: const []),
+    final favorited = await service.toggle(effectiveItem);
+    // 先更新全局收藏状态，即使用户在等待期间退出页面也不会漏刷。
+    favoritesNotifier.applyLocalToggle(
+      albumId,
+      favorited,
+      item: effectiveItem,
     );
     if (!context.mounted) return;
     TopToast.show(
@@ -26,7 +33,6 @@ Future<void> toggleFavoriteAction(
       favorited ? l10n.favoriteAdded : l10n.favoriteRemoved,
       type: TopToastType.success,
     );
-    ref.invalidate(favoritesProvider);
   } catch (e) {
     if (!context.mounted) return;
     TopToast.show(

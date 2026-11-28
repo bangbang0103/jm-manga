@@ -27,7 +27,6 @@ class JmImageService {
   final _backoffHosts = <String, _BackoffEntry>{};
   final JmImageSemaphore _semaphore;
   final _pending = <String, Future<Uint8List>>{};
-  final _scrambleIds = <int, Future<int>>{};
 
   static const _preferredTtl = Duration(minutes: 10);
   static const _backoffDuration = Duration(minutes: 5);
@@ -44,7 +43,6 @@ class JmImageService {
        cache = cache ?? JmImageCache(),
        _semaphore = JmImageSemaphore(maxConcurrent);
 
-  /// 由 [JmImageService.forClient] 使用：dio 为内部创建，生命周期归本实例管理。
   JmImageService._owned({
     required this.dio,
     JmImageCache? cache,
@@ -86,27 +84,17 @@ class JmImageService {
     _backoffHosts.remove(host);
   }
 
-  /// 清除所有图片域名的退避状态。
-  ///
-  /// 用户手动点击重试时调用，让之前失败的域名能够重新参与赛马。
   void clearBackoff() {
     _backoffHosts.clear();
   }
 
-  /// 内部图片 Dio 是否已通过 [close] 关闭。
   @visibleForTesting
   bool get isClosed => _closed;
 
-  /// 关闭内部创建的图片 Dio，释放连接池中的空闲连接。
-  ///
-  /// 配置变更导致 repository 重建时由 provider 的 dispose 钩子调用，
-  /// 避免旧实例的连接长期累积。外部注入的 dio 由调用方自行管理，
-  /// 此处不会关闭。幂等，可重复调用；关闭后该实例不应再发起请求。
   void close() {
     if (_closed) return;
     _closed = true;
     if (!_ownsDio) return;
-    // force: false，让在途请求正常完成，仅拒绝新请求。
     dio.close();
   }
 
@@ -115,8 +103,6 @@ class JmImageService {
     return domains.where((d) => d != exclude && !_isInBackoff(d)).toList();
   }
 
-  /// 为 [client] 创建独立的图片下载 Dio，避免挤占 API 连接的连接池，
-  /// 并配置更宽松的超时以应对跨网 CDN 抖动。
   factory JmImageService.forClient(JmClient client, {String? proxyUrl}) {
     final imageDio = Dio(
       BaseOptions(
@@ -143,23 +129,27 @@ class JmImageService {
   }
 
   Future<Uint8List> loadDecodedBytes(String url) async {
-    final cached = await cache.read(url);
-    if (cached != null) return cached;
-
     final pendingKey = cache.pendingKeyFor(url);
     final existing = _pending[pendingKey];
     if (existing != null) return existing;
+
+    final cached = await cache.read(url);
+    if (cached != null) return cached;
+
+    final inFlight = _pending[pendingKey];
+    if (inFlight != null) return inFlight;
 
     final future = _fetchAndDecode(url);
     _pending[pendingKey] = future;
     try {
       return await future;
     } finally {
-      _pending.remove(pendingKey);
+      unawaited(_pending.remove(pendingKey));
     }
   }
 
   Future<Uint8List> _fetchAndDecode(String url) async {
+    final Uint8List decoded;
     await _semaphore.acquire();
     try {
       final metadata = JmImageMetadata.fromUrl(url);
@@ -167,12 +157,15 @@ class JmImageService {
       if (rawBytes.isEmpty) {
         throw StateError('JM image response is empty');
       }
+      if (_looksLikeTextOrHtml(rawBytes)) {
+        throw const FormatException('JM image response is HTML/text instead of image');
+      }
       final scrambleId = metadata.isCover || metadata.hasScrambleId
           ? metadata.scrambleId
           : await _scrambleIdFor(metadata.photoId);
 
       // 封面图不需要做 JM 切割，直接缓存原字节。
-      final decoded = metadata.isCover
+      decoded = metadata.isCover
           ? rawBytes
           : await compute(_decodeImageBytes, (
               bytes: rawBytes,
@@ -181,11 +174,12 @@ class JmImageService {
               scrambleId: scrambleId,
               isGif: metadata.isGif,
             ));
-      await cache.write(url, decoded);
-      return decoded;
     } finally {
       _semaphore.release();
     }
+
+    await cache.write(url, decoded);
+    return decoded;
   }
 
   Future<int> _scrambleIdFor(int photoId) {
@@ -193,14 +187,13 @@ class JmImageService {
     if (client == null) {
       return Future.value(JmConstants.scramble220980);
     }
-    return _scrambleIds[photoId] ??= client.getScrambleId(photoId.toString());
+    return client.getScrambleId(photoId.toString());
   }
 
   Future<Uint8List> _fetchImageBytes(Uri uri) async {
     if (_client != null && _isKnownImageHost(uri.host)) {
       final prefix = _imagePathPrefix(uri);
 
-      // 优先使用上一次同类型图片测出来最快的域名（cover 和 photo 分开），并检查 TTL。
       final preferred = _preferredHosts[prefix];
       if (preferred != null && !_isPreferredExpired(preferred)) {
         final host = preferred.host;
@@ -211,8 +204,26 @@ class JmImageService {
           );
           _recordSuccess(host);
           return bytes;
+        } on DioException catch (e) {
+          if (!_isNotFound(e)) {
+            _recordFailure(host);
+          }
+          globalLogger.w(
+            'JM IMG preferred host $host failed for ${uri.path}, '
+            'trying other domains',
+          );
+          final fallback = await _fetchFromOtherDomains(uri, exclude: host);
+          if (fallback != null) {
+            globalLogger.i(
+              'JM IMG fallback succeeded: ${fallback.host} for ${uri.path}',
+            );
+            return fallback.bytes;
+          }
+          _preferredHosts.remove(prefix);
+          throw StateError(
+            'JM image download failed on all domains for ${uri.path}',
+          );
         } catch (_) {
-          // 优选域名对单张图片失败时，记录失败并尝试其他可用 CDN。
           _recordFailure(host);
           globalLogger.w(
             'JM IMG preferred host $host failed for ${uri.path}, '
@@ -225,16 +236,15 @@ class JmImageService {
             );
             return fallback.bytes;
           }
-
-          // 所有备用域名也都失败，清除过期优选并重新赛马。
           _preferredHosts.remove(prefix);
+          throw StateError(
+            'JM image download failed on all domains for ${uri.path}',
+          );
         }
       } else if (preferred != null) {
-        // 优选过期时清除，避免使用陈旧的节点选择。
         _preferredHosts.remove(prefix);
       }
 
-      // 没有有效优选时，重新在所有可用域名间赛马，确保失败重试也能切换域名。
       final winner = await _raceImageDomains(uri);
       _preferredHosts[prefix] = _PreferredHost(host: winner.host);
       globalLogger.i(
@@ -246,8 +256,11 @@ class JmImageService {
     return _fetchWithRetry(uri, maxRetries: 2);
   }
 
-  /// 顺序尝试除 [exclude] 外的其他可用图片域名，用于单张图片在当前 CDN 上损坏时的兜底。
-  /// 处于退避期的域名会被跳过。
+  static bool _isNotFound(DioException e) {
+    final status = e.response?.statusCode;
+    return status == 404 || status == 410;
+  }
+
   Future<({Uint8List bytes, String host})?> _fetchFromOtherDomains(
     Uri uri, {
     required String exclude,
@@ -263,16 +276,17 @@ class JmImageService {
           _recordSuccess(domain);
           return (bytes: bytes, host: domain);
         }
+      } on DioException catch (e) {
+        if (!_isNotFound(e)) {
+          _recordFailure(domain);
+        }
       } catch (_) {
         _recordFailure(domain);
-        // 继续尝试下一个域名
       }
     }
     return null;
   }
 
-  /// 按图片类型（albums / photos / ...）做 key，避免 cover 选出来的域名
-  /// 被直接套用到 photo 上（不同子域名的服务能力可能不同）。
   String _imagePathPrefix(Uri uri) {
     final segments = uri.pathSegments;
     final mediaIndex = segments.indexOf('media');
@@ -282,7 +296,6 @@ class JmImageService {
     return 'default';
   }
 
-  /// 对 [domains] 分批并发赛马，取第一个成功且非空的响应。
   Future<({Uint8List bytes, String host})> _raceDomainBatches(
     Uri originalUri,
     List<String> domains,
@@ -299,7 +312,7 @@ class JmImageService {
         final uri = _uriForImageDomain(originalUri, domain);
         return _fetchOne(uri, cancelToken: token, receiveTimeoutMs: 8000)
             .then<({Uint8List bytes, String host})?>((bytes) {
-              if (bytes.isNotEmpty) {
+              if (bytes.isNotEmpty && !_looksLikeTextOrHtml(bytes)) {
                 for (final t in tokens) {
                   if (!t.isCancelled) t.cancel();
                 }
@@ -308,8 +321,12 @@ class JmImageService {
               }
               return null;
             })
-            .catchError((_) {
-              _recordFailure(domain);
+            .catchError((Object err) {
+              final isCanceled = err is DioException && CancelToken.isCancel(err);
+              final isMissing = err is DioException && _isNotFound(err);
+              if (!isCanceled && !isMissing) {
+                _recordFailure(domain);
+              }
               return null;
             });
       }).toList();
@@ -323,9 +340,11 @@ class JmImageService {
         for (final t in tokens) {
           if (!t.isCancelled) t.cancel();
         }
-        try {
-          await Future.wait(futures, eagerError: false);
-        } catch (_) {}
+        unawaited(
+          Future.wait(futures).catchError(
+            (_) => <({Uint8List bytes, String host})?>[],
+          ),
+        );
       }
     }
 
@@ -334,45 +353,18 @@ class JmImageService {
     );
   }
 
-  /// 对同一个图片在可用图片域名之间分批并发赛马，每批 [_raceBatchSize] 个。
-  /// 取第一个成功且非空的响应，降低瞬时并发量。
-  /// 当用户配置了自定义图片域名时，优先只在自定义域名间赛马；全部失败后再回退到官方 CDN。
   Future<({Uint8List bytes, String host})> _raceImageDomains(
     Uri originalUri,
   ) async {
-    final allDomains = _availableImageDomains();
-    if (allDomains.isEmpty) {
-      throw StateError('JM image domains are empty or all in backoff');
-    }
-
-    final customHosts = _client?.customImageHosts ?? const <String>{};
-    final customDomains = allDomains
-        .where((d) => customHosts.contains(d))
-        .toList();
-    final officialDomains = allDomains
-        .where((d) => !customHosts.contains(d))
-        .toList();
-
-    // 优先在自定义图片域名之间赛马。
-    if (customDomains.isNotEmpty) {
-      try {
-        return await _raceDomainBatches(originalUri, customDomains);
-      } catch (_) {
-        globalLogger.w(
-          'JM IMG custom domains failed for ${originalUri.path}, '
-          'falling back to official CDN',
-        );
+    var available = _availableImageDomains();
+    if (available.isEmpty) {
+      // 若所有域名都在退避期，先清退避兜底，避免永久不可用。
+      available = _client?.imageDomains ?? const <String>[];
+      if (available.isEmpty) {
+        throw StateError('JM image domains are empty');
       }
     }
-
-    // 自定义域名全部失败或不可用时，回退到官方 CDN。
-    if (officialDomains.isNotEmpty) {
-      return await _raceDomainBatches(originalUri, officialDomains);
-    }
-
-    throw StateError(
-      'JM image download failed on all domains: ${allDomains.join(", ")}',
-    );
+    return _raceDomainBatches(originalUri, available);
   }
 
   bool _isKnownImageHost(String host) {
@@ -380,15 +372,6 @@ class JmImageService {
   }
 
   Uri _uriForImageDomain(Uri original, String domain) {
-    final customUri = _client?.customImageUriByHost[domain];
-    if (customUri != null) {
-      return customUri.replace(
-        path: original.path,
-        queryParameters: original.queryParameters.isEmpty
-            ? null
-            : original.queryParameters,
-      );
-    }
     return Uri(
       scheme: 'https',
       host: domain,
@@ -429,6 +412,13 @@ class JmImageService {
             error: 'Empty image response',
           );
         }
+        if (_looksLikeTextOrHtml(bytes)) {
+          throw DioException(
+            requestOptions: RequestOptions(path: uri.path),
+            type: DioExceptionType.unknown,
+            error: 'HTML/text response instead of image',
+          );
+        }
         return bytes;
       } on DioException catch (e) {
         final statusCode = e.response?.statusCode;
@@ -445,6 +435,19 @@ class JmImageService {
       }
     }
   }
+}
+
+bool _looksLikeTextOrHtml(Uint8List bytes) {
+  if (bytes.length < 5) return false;
+  // Skip leading ASCII whitespace
+  var i = 0;
+  while (i < bytes.length && i < 16 && (bytes[i] <= 0x20)) {
+    i++;
+  }
+  if (i >= bytes.length) return true;
+  final first = bytes[i];
+  // '<' (HTML/XML error page) or '{' (JSON error payload)
+  return first == 0x3C || first == 0x7B;
 }
 
 Uint8List decodeJmImageBytesForTest({
@@ -480,9 +483,16 @@ Uint8List _decodeImageBytes(
     return input.bytes;
   }
 
-  final source = img.decodeImage(input.bytes);
+  var source = img.decodeImage(input.bytes);
   if (source == null) {
-    return input.bytes;
+    throw const FormatException('Failed to decode scrambled JM image');
+  }
+
+  if (source.hasPalette || source.format != img.Format.uint8) {
+    source = source.convert(
+      format: img.Format.uint8,
+      numChannels: source.hasAlpha ? 4 : 3,
+    );
   }
 
   final restoredBytes = JmImageDecoder.restoreVerticalSegments(
@@ -497,6 +507,7 @@ Uint8List _decodeImageBytes(
     bytes: restoredBytes.buffer,
     numChannels: source.numChannels,
     rowStride: source.rowStride,
+    format: source.format,
   );
 
   return Uint8List.fromList(img.encodeJpg(restored, quality: 95));

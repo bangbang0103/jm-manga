@@ -7,6 +7,9 @@ import 'package:path_provider/path_provider.dart';
 import '../l10n/app_localizations.dart';
 import '../local/local_manga_store.dart';
 import '../providers/owner_key_provider.dart';
+import '../utils/image_cache_lru_store.dart';
+import '../utils/top_toast.dart';
+import '../widgets/error_placeholder.dart';
 import '../widgets/max_width_center.dart';
 
 String _formatBytes(int bytes) {
@@ -60,6 +63,8 @@ Future<void> _clearCoverCache() async {
   if (await dir.exists()) {
     await dir.delete(recursive: true);
   }
+  await ImageCacheLruStore.shared.clearByPrefix('cover:');
+  PaintingBinding.instance.imageCache.clear();
 }
 
 Future<void> _clearImageCache() async {
@@ -68,6 +73,8 @@ Future<void> _clearImageCache() async {
   if (await dir.exists()) {
     await dir.delete(recursive: true);
   }
+  await ImageCacheLruStore.shared.clearByPrefix('image:');
+  PaintingBinding.instance.imageCache.clear();
 }
 
 Future<void> _clearAllCache() async {
@@ -97,6 +104,7 @@ class CacheScreen extends ConsumerStatefulWidget {
 class _CacheScreenState extends ConsumerState<CacheScreen> {
   late Future<_CacheSizes> _sizesFuture;
   var _initialLoad = true;
+  var _clearing = false;
 
   @override
   void initState() {
@@ -132,14 +140,30 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
   }
 
   Future<void> _refresh() async {
+    final future = _loadSizes();
     setState(() {
-      _sizesFuture = _loadSizes();
+      _sizesFuture = future;
     });
+    await future.then<void>((_) {}, onError: (_, _) {});
   }
 
   Future<void> _clearAndRefresh(Future<void> Function() clear) async {
-    await clear();
-    if (mounted) await _refresh();
+    if (_clearing) return;
+    setState(() => _clearing = true);
+    try {
+      await clear();
+      if (!mounted) return;
+      TopToast.show(
+        context,
+        AppLocalizations.of(context)!.cacheCleared,
+        type: TopToastType.success,
+      );
+      await _refresh();
+    } finally {
+      if (mounted) {
+        setState(() => _clearing = false);
+      }
+    }
   }
 
   @override
@@ -153,6 +177,19 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
           child: FutureBuilder<_CacheSizes>(
             future: _sizesFuture,
             builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  children: [
+                    const SizedBox(height: 64),
+                    ErrorPlaceholder(
+                      message: l10n.cacheLoadError,
+                      onRetry: _refresh,
+                      retryLabel: l10n.actionRetry,
+                    ),
+                  ],
+                );
+              }
               final sizes =
                   snapshot.data ??
                   const _CacheSizes(coverCache: 0, imageCache: 0, database: 0);
@@ -232,16 +269,18 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
                           children: [
                             Expanded(
                               child: OutlinedButton(
-                                onPressed: () =>
-                                    _clearAndRefresh(_clearCoverCache),
+                                onPressed: _clearing
+                                    ? null
+                                    : () => _clearAndRefresh(_clearCoverCache),
                                 child: Text(l10n.cacheClearCovers),
                               ),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
                               child: OutlinedButton(
-                                onPressed: () =>
-                                    _clearAndRefresh(_clearImageCache),
+                                onPressed: _clearing
+                                    ? null
+                                    : () => _clearAndRefresh(_clearImageCache),
                                 child: Text(l10n.cacheClearImages),
                               ),
                             ),
@@ -249,7 +288,9 @@ class _CacheScreenState extends ConsumerState<CacheScreen> {
                         ),
                         const SizedBox(height: 12),
                         OutlinedButton(
-                          onPressed: () => _clearAndRefresh(_clearAllCache),
+                          onPressed: _clearing
+                              ? null
+                              : () => _clearAndRefresh(_clearAllCache),
                           child: Text(l10n.cacheClearAll),
                         ),
                       ],

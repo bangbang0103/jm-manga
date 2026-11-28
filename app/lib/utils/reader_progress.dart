@@ -132,12 +132,22 @@ int? currentIndexFromVisibility(
   required double fallbackAspectRatio,
   required Map<String, double> imageAspectRatios,
 }) {
-  if (viewportWidth <= 0) return null;
+  if (!viewportWidth.isFinite ||
+      viewportWidth <= 0 ||
+      !fallbackAspectRatio.isFinite ||
+      fallbackAspectRatio <= 0) {
+    return null;
+  }
   return (
     fallbackExtent: viewportWidth / fallbackAspectRatio,
     itemExtents: [
       for (final url in urls)
-        viewportWidth / (imageAspectRatios[url] ?? fallbackAspectRatio),
+        viewportWidth /
+            ((imageAspectRatios[url] != null &&
+                    imageAspectRatios[url]!.isFinite &&
+                    imageAspectRatios[url]! > 0)
+                ? imageAspectRatios[url]!
+                : fallbackAspectRatio),
     ],
   );
 }

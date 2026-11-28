@@ -24,18 +24,31 @@ android {
         versionName = flutter.versionName
     }
 
+    val keyPropertiesFile = rootProject.file("key.properties")
+    val hasReleaseSigning = keyPropertiesFile.exists()
+
     signingConfigs {
         create("release") {
-            // 从 key.properties 读取正式签名配置；未配置时回退到 debug 签名，
-            // 避免本地未创建 keystore 的 CI/新环境构建失败。
-            val keyPropertiesFile = rootProject.file("key.properties")
-            if (keyPropertiesFile.exists()) {
+            // 从 key.properties 读取正式签名配置；未提供文件时回退到 debug 签名，
+            // 避免未配置 keystore 的 CI/新环境失败；但一旦提供则严格校验。
+            if (hasReleaseSigning) {
                 val keyProperties = Properties()
                 keyPropertiesFile.inputStream().use { keyProperties.load(it) }
-                keyAlias = keyProperties.getProperty("keyAlias")
-                keyPassword = keyProperties.getProperty("keyPassword")
-                storeFile = keyProperties.getProperty("storeFile")?.let { file(it) }
-                storePassword = keyProperties.getProperty("storePassword")
+                val alias = keyProperties.getProperty("keyAlias")?.trim()
+                val keyPass = keyProperties.getProperty("keyPassword")?.trim()
+                val storePath = keyProperties.getProperty("storeFile")?.trim()
+                val storePass = keyProperties.getProperty("storePassword")?.trim()
+                if (alias.isNullOrEmpty() || keyPass.isNullOrEmpty() || storePath.isNullOrEmpty() || storePass.isNullOrEmpty()) {
+                    throw GradleException("android/key.properties must define keyAlias, keyPassword, storeFile, and storePassword.")
+                }
+                val keystore = rootProject.file(storePath)
+                if (!keystore.exists()) {
+                    throw GradleException("Keystore configured in android/key.properties does not exist: ${keystore.path}")
+                }
+                keyAlias = alias
+                keyPassword = keyPass
+                storeFile = keystore
+                storePassword = storePass
             }
         }
     }
@@ -43,9 +56,9 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName(
-                if (signingConfigs.getByName("release").storeFile?.exists() == true) "release" else "debug"
+                if (hasReleaseSigning) "release" else "debug"
             )
-            // 启用代码压缩与资源压缩，生产包建议配合 proguard-rules.pro 使用。
+            // 当前默认关闭代码压缩与资源压缩；若发布压缩包需开启并配合 proguard-rules.pro。
             isMinifyEnabled = false
             isShrinkResources = false
         }

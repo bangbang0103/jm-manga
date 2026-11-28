@@ -54,9 +54,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get imageLoadFailed => '加载失败';
 
   @override
-  String get imageLoadRetryHint => '点击重试';
-
-  @override
   String get actionLogin => '登录';
 
   @override
@@ -67,9 +64,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get searchHint => '搜索漫画…';
-
-  @override
-  String get searchPrompt => '输入关键词开始搜索';
 
   @override
   String get searchNoResults => '无结果';
@@ -269,9 +263,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get commentsEmpty => '暂无评论';
-
-  @override
-  String get commentsLoadMore => '加载中…';
 
   @override
   String get commentsNoMore => '没有更多评论了';
@@ -576,7 +567,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get advancedProxyTitle => '代理设置';
 
   @override
-  String get advancedProxySubtitle => '配置 HTTP / SOCKS5 代理以绕过网络限制';
+  String get advancedProxySubtitle => '配置 HTTP 代理以绕过网络限制';
 
   @override
   String get advancedViewLogsTitle => '查看日志';
@@ -595,7 +586,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get proxyHint => 'http://127.0.0.1:7890';
 
   @override
-  String get proxyInvalid => '请输入有效的代理地址';
+  String get proxyInvalid => '请输入有效的 HTTP 代理地址';
 
   @override
   String get proxySaved => '代理已保存';
@@ -616,105 +607,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get proxyProtocolHint => '请确认 HTTP 代理支持 CONNECT 方法以转发 HTTPS 流量。';
 
   @override
-  String get customDomainTitle => '自定义域名';
-
-  @override
-  String get customDomainSubtitle => '自定义域名会优先使用；留空则走内置域名。';
-
-  @override
-  String get customDomainApiLabel => 'API 域名';
-
-  @override
-  String get customDomainImageLabel => '图片域名';
-
-  @override
-  String get customDomainHint => 'example.com 或 https://192.168.1.2:8080';
-
-  @override
-  String get customDomainTest => '测试全部连接';
-
-  @override
-  String get customDomainTestSuccess => '全部连接成功';
-
-  @override
-  String get customDomainTestFailed => '部分连接失败';
-
-  @override
-  String get customDomainNoDomainToTest => '没有可测试的域名';
-
-  @override
-  String get customDomainAddHint => '添加域名';
-
-  @override
-  String get customDomainEmpty => '没有自定义域名，请在下方添加。';
-
-  @override
-  String customDomainLatency(Object ms) {
-    return '$ms毫秒';
-  }
-
-  @override
-  String get customDomainLatencyFailed => '失败';
-
-  @override
-  String get customDomainAdded => '已添加';
-
-  @override
-  String get customDomainMoveUp => '上移';
-
-  @override
-  String get customDomainMoveDown => '下移';
-
-  @override
-  String get customDomainDelete => '删除';
-
-  @override
-  String get customDomainSaved => '已保存';
-
-  @override
-  String get customDomainCleared => '已清空';
-
-  @override
-  String get customDomainEnabled => '已启用';
-
-  @override
-  String get customDomainDisabled => '未启用';
-
-  @override
-  String get confirmDeleteDomainTitle => '删除域名';
-
-  @override
-  String get confirmDeleteDomainBody => '确定要删除该域名吗？';
-
-  @override
-  String get confirmClearDomainsTitle => '清空域名';
-
-  @override
-  String get confirmClearDomainsBody => '确定要清空所有自定义域名吗？';
-
-  @override
-  String get unsavedChangesHint => '有未保存的更改';
-
-  @override
-  String get customDomainDragToReorder => '拖动排序';
-
-  @override
-  String get saveBeforeLeavingTitle => '有未保存的更改';
-
-  @override
-  String get saveBeforeLeavingBody => '当前有未保存的更改，是否保存后再离开？';
-
-  @override
-  String get discardChanges => '放弃更改';
-
-  @override
   String get actionSave => '保存';
 
   @override
   String get actionClear => '清除';
-
-  @override
-  String get actionStop => '停止';
 
   @override
   String get actionExit => '退出';
@@ -753,6 +649,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cacheImageCacheZeroHint => '当前没有本地漫画图片缓存';
 
   @override
+  String get cacheCleared => '缓存已清理';
+
+  @override
+  String get cacheLoadError => '计算缓存大小失败';
+
+  @override
+  String get openLinkFailed => '无法打开链接';
+
+  @override
+  String get confirmDeleteAccountTitle => '删除账号？';
+
+  @override
+  String confirmDeleteAccountBody(String name) {
+    return '确定删除账号“$name”的保存凭据吗？该账号下的本地阅读记录与收藏也将一并清除。';
+  }
+
+  @override
+  String albumFallbackTitle(String id) {
+    return '作品 $id';
+  }
+
+  @override
   String get deviceIdLabel => '设备 ID';
 
   @override
@@ -779,7 +697,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get faqModesDiffAnswer =>
-      '本版本不包含后端模式和 Web/PWA 支持，当前仅支持 iOS 与 Android 的 JM 直连。';
+      '本版本不包含后端模式和 Web/PWA 支持，当前采用直连 JM 的方式运行在 iOS 与 Android 上（桌面端处于 Alpha 阶段）。';
 
   @override
   String get faqNoAccountQuestion => '不登录 JM 账号可以使用吗？';
@@ -793,7 +711,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get faqFavoriteHowAnswer =>
-      '收藏采用“本地优先”设计：\n\n• 点击收藏/取消收藏会立即写入本地并更新界面。\n\n• 需要与 JM 官方同步时，去收藏页（书架）点击右上角“同步”按钮。\n\n• 同步是手动的，App 不会自动在后台频繁刷新。';
+      '收藏采用“本地优先”设计：\n\n• 点击收藏/取消收藏会立即写入本地并更新界面。\n\n• 需要与 JM 官方同步时，进入“收藏”标签页，点击搜索框右侧的“立即同步”按钮。\n\n• 同步是手动的，App 不会自动在后台频繁刷新。';
 
   @override
   String get faqFavoriteOrderQuestion => '同步后收藏顺序为什么变了？';
@@ -821,7 +739,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get faqProxyAnswer =>
-      '在 设置 > 高级选项 > 代理设置 中填写 HTTP 或 SOCKS5 代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。\n\n注意：HTTP 代理需要支持 CONNECT 方法来转发 HTTPS 流量。';
+      '在 设置 > 高级选项 > 代理设置 中填写 HTTP 代理地址，例如 http://127.0.0.1:7890。\n\n仅支持 HTTP 代理（不支持 SOCKS5），且代理需要支持 CONNECT 方法来转发 HTTPS 流量。';
 
   @override
   String get faqErrorsQuestion =>
@@ -847,7 +765,4 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get faqLogHint => '仍有问题？前往 设置 > 高级选项 > 查看日志 排查请求详情。';
-
-  @override
-  String get sectionContentFilter => '内容过滤';
 }

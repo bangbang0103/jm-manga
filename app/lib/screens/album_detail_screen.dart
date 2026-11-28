@@ -11,6 +11,7 @@ import '../widgets/animated_favorite_button.dart';
 import '../widgets/comment_list.dart';
 import '../widgets/error_placeholder.dart';
 import '../widgets/loading_indicator.dart';
+import '../widgets/max_width_center.dart';
 import '../widgets/retryable_image.dart';
 import '../widgets/tag_chip.dart';
 import '../providers/album_providers.dart';
@@ -34,8 +35,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   final _outerScrollController = ScrollController();
-  final _chapterScrollController = ScrollController();
-  // 章节列表排序：默认正序，可切换倒序（最新话在前）。
   bool _chapterAscending = true;
   bool _showScrollToTop = false;
 
@@ -55,7 +54,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
   void dispose() {
     _tabController.dispose();
     _outerScrollController.dispose();
-    _chapterScrollController.dispose();
     super.dispose();
   }
 
@@ -74,40 +72,45 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     final imageProvider = ref
         .read(apiRepositoryProvider)
         .imageProvider(imageUrl);
-    showDialog(
+    showDialog<void>(
       context: context,
-      builder: (_) => Stack(
-        fit: StackFit.expand,
-        children: [
-          InteractiveViewer(
-            minScale: 0.5,
-            maxScale: 4,
-            child: GestureDetector(
-              onLongPress: () => showImageDownloadSheet(
-                context,
-                ref,
-                url: imageUrl,
-                fallbackName: 'cover.jpg',
-              ),
-              behavior: HitTestBehavior.translucent,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 48),
-                child: RetryableImage(
-                  imageProvider: imageProvider,
-                  fit: BoxFit.contain,
+      builder: (dialogContext) => Material(
+        type: MaterialType.transparency,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 4,
+              child: GestureDetector(
+                onLongPress: () => showImageDownloadSheet(
+                  dialogContext,
+                  ref,
+                  url: imageUrl,
+                  fallbackName: 'cover.jpg',
+                ),
+                behavior: HitTestBehavior.translucent,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 48),
+                  child: RetryableImage(
+                    imageProvider: imageProvider,
+                    fit: BoxFit.contain,
+                  ),
                 ),
               ),
             ),
-          ),
-          Positioned(
-            top: 16,
-            right: 16,
-            child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 32),
-              onPressed: () => Navigator.of(context).pop(),
+            Positioned(
+              top: 16,
+              right: 16,
+              child: SafeArea(
+                child: IconButton(
+                  icon: const Icon(Icons.close, color: Colors.white, size: 32),
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -115,10 +118,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
   void _toggleChapterSort() {
     setState(() {
       _chapterAscending = !_chapterAscending;
-      // 切换排序后回到列表顶部，避免停留在原偏移造成的错乱感。
-      if (_chapterScrollController.hasClients) {
-        _chapterScrollController.jumpTo(0);
-      }
     });
   }
 
@@ -128,11 +127,10 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     List<ReadingProgress> progressList,
     String photoId,
   ) {
-    try {
-      return progressList.firstWhere((p) => p.photoId == photoId);
-    } catch (_) {
-      return null;
+    for (final p in progressList) {
+      if (p.photoId == photoId) return p;
     }
+    return null;
   }
 
   String? _resumePhotoId(
@@ -144,13 +142,11 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
       return _stringValue(episodes.first['photo_id']);
     }
 
-    // Prefer the latest read chapter if not finished.
     final sorted = progressList.toList()
       ..sort((a, b) => b.lastReadAt.compareTo(a.lastReadAt));
     final latest = sorted.first;
     if (!latest.isFinished) return latest.photoId;
 
-    // Otherwise find the first episode that is not finished.
     for (final ep in episodes) {
       final photoId = _stringValue(ep['photo_id']);
       if (photoId.isEmpty) continue;
@@ -158,7 +154,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
       if (progress == null || !progress.isFinished) return photoId;
     }
 
-    return episodes.first['photo_id'] as String?;
+    return _stringValue(episodes.first['photo_id']);
   }
 
   @override
@@ -170,9 +166,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     final favoriteStatusAsync = ref.watch(
       favoriteStatusProvider(widget.albumId),
     );
-    // 刷新（带旧数据重新加载，如从阅读器返回触发的 invalidate）期间，
-    // when() 仍渲染 data 分支并显示 SliverAppBar；占位 AppBar 只在
-    // 「无内容可显示」或出错时出现，避免双层 TopBar。
     final showAppBar = !albumAsync.hasValue || albumAsync.hasError;
 
     return Scaffold(
@@ -297,28 +290,29 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                     ),
                   ),
                 ),
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  sliver: SliverToBoxAdapter(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          l10n.synopsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
+                if (album.description.trim().isNotEmpty)
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverToBoxAdapter(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            l10n.synopsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          album.description,
-                          style: theme.textTheme.bodyMedium,
-                        ),
-                        const SizedBox(height: 16),
-                      ],
+                          const SizedBox(height: 8),
+                          Text(
+                            album.description,
+                            style: theme.textTheme.bodyMedium,
+                          ),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
                     ),
                   ),
-                ),
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _TabBarDelegate(
@@ -329,6 +323,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                         Tab(text: l10n.tabComments),
                       ],
                     ),
+                    backgroundColor: theme.scaffoldBackgroundColor,
                   ),
                 ),
               ];
@@ -341,7 +336,6 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                   progressList: progressList,
                   ascending: _chapterAscending,
                   onToggleSort: _toggleChapterSort,
-                  scrollController: _chapterScrollController,
                 ),
                 CommentListWidget(albumId: album.albumId),
               ],
@@ -368,20 +362,28 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
         data: (album) {
           final progressList = progressAsync.valueOrNull ?? [];
           final photoId = _resumePhotoId(album.episodes, progressList);
-          if (photoId == null) return const SizedBox.shrink();
-          return Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              height: 56,
-              child: FilledButton(
-                onPressed: () => context.push(
-                  '/reader/$photoId',
-                  extra: ReaderInitialData(
-                    album: album,
-                    progressList: progressList,
+          if (photoId == null || photoId.isEmpty) {
+            return const SizedBox.shrink();
+          }
+          return SafeArea(
+            top: false,
+            child: MaxWidthCenter(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: 56,
+                  child: FilledButton(
+                    onPressed: () => context.push(
+                      '/reader/$photoId',
+                      extra: ReaderInitialData(
+                        album: album,
+                        progressList: progressList,
+                      ),
+                    ),
+                    child: Text(l10n.readNow),
                   ),
                 ),
-                child: Text(l10n.readNow),
               ),
             ),
           );
@@ -446,14 +448,12 @@ class _ChaptersTab extends StatelessWidget {
   final List<ReadingProgress> progressList;
   final bool ascending;
   final VoidCallback onToggleSort;
-  final ScrollController scrollController;
 
   const _ChaptersTab({
     required this.album,
     required this.progressList,
     required this.ascending,
     required this.onToggleSort,
-    required this.scrollController,
   });
 
   @override
@@ -461,13 +461,10 @@ class _ChaptersTab extends StatelessWidget {
     final theme = Theme.of(context);
     final l10n = AppLocalizations.of(context)!;
     final episodes = album.episodes;
-    // 显示顺序：正序按原始章节号，倒序时最新话在前。
-    // 每条记录保留原始序号，用于章节标题与序号徽标。
     final ordered = episodes.asMap().entries.toList();
     final displayList = ascending ? ordered : ordered.reversed.toList();
 
     return CustomScrollView(
-      controller: scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         SliverPadding(
@@ -577,11 +574,10 @@ class _ChaptersTab extends StatelessWidget {
     List<ReadingProgress> progressList,
     String photoId,
   ) {
-    try {
-      return progressList.firstWhere((p) => p.photoId == photoId);
-    } catch (_) {
-      return null;
+    for (final p in progressList) {
+      if (p.photoId == photoId) return p;
     }
+    return null;
   }
 
   int? _progressPercent(ReadingProgress? progress) {
@@ -608,8 +604,9 @@ class _ChaptersTab extends StatelessWidget {
 
 class _TabBarDelegate extends SliverPersistentHeaderDelegate {
   final TabBar tabBar;
+  final Color backgroundColor;
 
-  _TabBarDelegate(this.tabBar);
+  _TabBarDelegate(this.tabBar, {required this.backgroundColor});
 
   @override
   double get minExtent => tabBar.preferredSize.height;
@@ -623,12 +620,11 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    return Container(
-      color: Theme.of(context).scaffoldBackgroundColor,
-      child: tabBar,
-    );
+    return Container(color: backgroundColor, child: tabBar);
   }
 
   @override
-  bool shouldRebuild(covariant _TabBarDelegate oldDelegate) => false;
+  bool shouldRebuild(covariant _TabBarDelegate oldDelegate) =>
+      oldDelegate.backgroundColor != backgroundColor ||
+      oldDelegate.tabBar != tabBar;
 }

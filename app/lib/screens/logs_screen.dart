@@ -16,8 +16,15 @@ class LogsScreen extends StatefulWidget {
 }
 
 class _LogsScreenState extends State<LogsScreen> {
+  final TextEditingController _searchController = TextEditingController();
   LogLevel? _filter;
   String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   Color _levelColor(LogLevel level, ColorScheme scheme) {
     return switch (level) {
@@ -39,10 +46,17 @@ class _LogsScreenState extends State<LogsScreen> {
 
   Future<void> _export() async {
     final l10n = AppLocalizations.of(context)!;
+    final box = context.findRenderObject() as RenderBox?;
+    final origin = box != null ? box.localToGlobal(Offset.zero) & box.size : null;
     try {
       final path = await globalLogger.exportToTempFile();
+      if (!mounted) return;
       await SharePlus.instance.share(
-        ShareParams(files: [XFile(path)], subject: 'JM Manga logs'),
+        ShareParams(
+          files: [XFile(path)],
+          subject: '${l10n.appTitle} - ${l10n.logsTitle}',
+          sharePositionOrigin: origin,
+        ),
       );
     } catch (e) {
       if (mounted) {
@@ -105,7 +119,7 @@ class _LogsScreenState extends State<LogsScreen> {
             child: SelectableText(
               [
                 entry.message,
-                if (entry.error != null) 'ERROR: ${entry.error}',
+                if (entry.error != null) '${l10n.logLevelError}: ${entry.error}',
                 if (entry.stackTrace != null) entry.stackTrace.toString(),
               ].join('\n\n'),
               style: theme.textTheme.bodyMedium,
@@ -177,14 +191,17 @@ class _LogsScreenState extends State<LogsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       TextField(
+                        controller: _searchController,
                         decoration: InputDecoration(
                           hintText: l10n.logsSearchHint,
                           prefixIcon: const Icon(Icons.search),
                           suffixIcon: _searchQuery.isNotEmpty
                               ? IconButton(
                                   icon: const Icon(Icons.clear),
-                                  onPressed: () =>
-                                      setState(() => _searchQuery = ''),
+                                  onPressed: () {
+                                    _searchController.clear();
+                                    setState(() => _searchQuery = '');
+                                  },
                                 )
                               : null,
                           isDense: true,

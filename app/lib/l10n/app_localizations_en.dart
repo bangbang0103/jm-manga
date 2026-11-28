@@ -54,9 +54,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get imageLoadFailed => 'Load failed';
 
   @override
-  String get imageLoadRetryHint => 'Tap to retry';
-
-  @override
   String get actionLogin => 'Login';
 
   @override
@@ -67,9 +64,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get searchHint => 'Search manga...';
-
-  @override
-  String get searchPrompt => 'Enter a keyword to search';
 
   @override
   String get searchNoResults => 'No results';
@@ -109,7 +103,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get tabFavorite => 'Favorite';
 
   @override
-  String get tabRecentRead => 'RecentRead';
+  String get tabRecentRead => 'Recent Read';
 
   @override
   String get favoriteSearchHint => 'Search favorites';
@@ -186,16 +180,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get periodMonth => 'Month';
 
   @override
-  String get sortBy => 'SortBy';
+  String get sortBy => 'Sort By';
 
   @override
-  String get sortTopView => 'TopView';
+  String get sortTopView => 'Top View';
 
   @override
-  String get sortTopFavorite => 'TopFavorite';
+  String get sortTopFavorite => 'Top Favorite';
 
   @override
-  String get sortTopRate => 'TopRate';
+  String get sortTopRate => 'Top Rate';
 
   @override
   String get rankingsEmpty => 'No rankings yet';
@@ -270,9 +264,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get commentsEmpty => 'No comments yet';
-
-  @override
-  String get commentsLoadMore => 'Loading…';
 
   @override
   String get commentsNoMore => 'No more comments';
@@ -587,7 +578,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get advancedProxySubtitle =>
-      'Configure an HTTP / SOCKS5 proxy to bypass network restrictions';
+      'Configure an HTTP proxy to bypass network restrictions';
 
   @override
   String get advancedViewLogsTitle => 'View Logs';
@@ -606,7 +597,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get proxyHint => 'http://127.0.0.1:7890';
 
   @override
-  String get proxyInvalid => 'Please enter a valid proxy address';
+  String get proxyInvalid => 'Please enter a valid HTTP proxy address';
 
   @override
   String get proxySaved => 'Proxy saved';
@@ -629,109 +620,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Make sure the HTTP proxy supports the CONNECT method for HTTPS traffic.';
 
   @override
-  String get customDomainTitle => 'Custom Domain';
-
-  @override
-  String get customDomainSubtitle =>
-      'Custom domains take priority. Leave blank to use the built-in domains.';
-
-  @override
-  String get customDomainApiLabel => 'API Domains';
-
-  @override
-  String get customDomainImageLabel => 'Image Domains';
-
-  @override
-  String get customDomainHint => 'example.com or https://192.168.1.2:8080';
-
-  @override
-  String get customDomainTest => 'Test all connections';
-
-  @override
-  String get customDomainTestSuccess => 'All connections successful';
-
-  @override
-  String get customDomainTestFailed => 'Some connections failed';
-
-  @override
-  String get customDomainNoDomainToTest => 'No domain to test';
-
-  @override
-  String get customDomainAddHint => 'Add domain';
-
-  @override
-  String get customDomainEmpty => 'No custom domains. Add one below.';
-
-  @override
-  String customDomainLatency(Object ms) {
-    return '${ms}ms';
-  }
-
-  @override
-  String get customDomainLatencyFailed => 'Failed';
-
-  @override
-  String get customDomainAdded => 'Added';
-
-  @override
-  String get customDomainMoveUp => 'Move up';
-
-  @override
-  String get customDomainMoveDown => 'Move down';
-
-  @override
-  String get customDomainDelete => 'Delete';
-
-  @override
-  String get customDomainSaved => 'Saved';
-
-  @override
-  String get customDomainCleared => 'Cleared';
-
-  @override
-  String get customDomainEnabled => 'Enabled';
-
-  @override
-  String get customDomainDisabled => 'Disabled';
-
-  @override
-  String get confirmDeleteDomainTitle => 'Delete domain';
-
-  @override
-  String get confirmDeleteDomainBody =>
-      'Are you sure you want to delete this domain?';
-
-  @override
-  String get confirmClearDomainsTitle => 'Clear domains';
-
-  @override
-  String get confirmClearDomainsBody =>
-      'Are you sure you want to clear all custom domains?';
-
-  @override
-  String get unsavedChangesHint => 'Unsaved changes';
-
-  @override
-  String get customDomainDragToReorder => 'Drag to reorder';
-
-  @override
-  String get saveBeforeLeavingTitle => 'Unsaved changes';
-
-  @override
-  String get saveBeforeLeavingBody =>
-      'You have unsaved changes. Save before leaving?';
-
-  @override
-  String get discardChanges => 'Discard';
-
-  @override
   String get actionSave => 'Save';
 
   @override
   String get actionClear => 'Clear';
-
-  @override
-  String get actionStop => 'Stop';
 
   @override
   String get actionExit => 'Exit';
@@ -770,6 +662,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get cacheImageCacheZeroHint => 'No local manga image cache yet';
 
   @override
+  String get cacheCleared => 'Cache cleared';
+
+  @override
+  String get cacheLoadError => 'Failed to calculate cache size';
+
+  @override
+  String get openLinkFailed => 'Unable to open link';
+
+  @override
+  String get confirmDeleteAccountTitle => 'Delete account?';
+
+  @override
+  String confirmDeleteAccountBody(String name) {
+    return 'Remove saved credentials for $name? Local reading history and favorites for this account will also be cleared.';
+  }
+
+  @override
+  String albumFallbackTitle(String id) {
+    return 'Album $id';
+  }
+
+  @override
   String get deviceIdLabel => 'Device ID';
 
   @override
@@ -796,7 +710,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get faqModesDiffAnswer =>
-      'Backend mode and Web/PWA support are not included in this version. The current build only supports iOS and Android with direct JM connections.';
+      'Backend mode and Web/PWA support are not included in this version. The current build uses direct JM connections on iOS and Android (with desktop builds in Alpha).';
 
   @override
   String get faqNoAccountQuestion => 'Can I use the app without a JM account?';
@@ -810,7 +724,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get faqFavoriteHowAnswer =>
-      'Favorites are local-first:\n\n• Tapping favorite/unfavorite writes immediately to local storage and updates the UI.\n\n• To sync with JM, go to the Favorites tab and tap the \'Sync\' button in the top right.\n\n• Sync is manual; the app does not refresh automatically in the background.';
+      'Favorites are local-first:\n\n• Tapping favorite/unfavorite writes immediately to local storage and updates the UI.\n\n• To sync with JM, open the Favorites tab and tap the \'Sync now\' button on the right side of the search bar.\n\n• Sync is manual; the app does not refresh automatically in the background.';
 
   @override
   String get faqFavoriteOrderQuestion =>
@@ -840,7 +754,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get faqProxyAnswer =>
-      'Go to Settings > Advanced > Proxy Settings and enter an HTTP or SOCKS5 proxy, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080.\n\nNote: HTTP proxies must support the CONNECT method to forward HTTPS traffic.';
+      'Go to Settings > Advanced > Proxy Settings and enter an HTTP proxy, e.g. http://127.0.0.1:7890.\n\nOnly HTTP proxies are supported (SOCKS5 is not supported), and the proxy must support the CONNECT method to forward HTTPS traffic.';
 
   @override
   String get faqErrorsQuestion =>
@@ -867,7 +781,4 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get faqLogHint =>
       'Still stuck? Go to Settings > Advanced > View Logs for request details.';
-
-  @override
-  String get sectionContentFilter => 'Content filter';
 }

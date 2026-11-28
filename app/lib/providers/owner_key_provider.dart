@@ -6,9 +6,11 @@ import 'device_provider.dart';
 final ownerKeyProvider = Provider<String>((ref) {
   final account = ref.watch(selectedAccountProvider);
   final deviceId = ref.watch(deviceIdProvider);
-  final normalizedUsername = account?.username?.trim();
-  if (normalizedUsername != null && normalizedUsername.isNotEmpty) {
-    return 'jm:$normalizedUsername';
+  if (account != null && !account.isAnonymous) {
+    final normalizedUsername = account.username?.trim();
+    if (normalizedUsername != null && normalizedUsername.isNotEmpty) {
+      return 'jm:$normalizedUsername';
+    }
   }
   final normalizedDeviceId = deviceId?.trim();
   if (normalizedDeviceId != null && normalizedDeviceId.isNotEmpty) {

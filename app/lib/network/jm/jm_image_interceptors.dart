@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../../utils/app_logger.dart';
 import 'jm_client.dart';
 
-/// 让图片下载 Dio 共享 JM 登录/年龄验证 Cookie。
+/// 让图片下载 Dio 在 HTTPS 请求时共享 JM 登录/年龄验证 Cookie。
 class JmImageCookieInterceptor extends Interceptor {
   final JmClient client;
 
@@ -12,9 +12,11 @@ class JmImageCookieInterceptor extends Interceptor {
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    final cookie = client.cookieHeader;
-    if (cookie.isNotEmpty) {
-      options.headers['Cookie'] = cookie;
+    if (options.uri.scheme == 'https') {
+      final cookie = client.cookieHeader;
+      if (cookie.isNotEmpty) {
+        options.headers['Cookie'] = cookie;
+      }
     }
     handler.next(options);
   }
@@ -36,18 +38,31 @@ class JmImageCookieInterceptor extends Interceptor {
     if (list == null || list.isEmpty) return;
 
     final parsed = Map<String, String>.from(client.cookies);
+    var changed = false;
     for (final raw in list) {
-      final first = raw.split(';').first.trim();
+      final segments = raw.split(';');
+      final first = segments.first.trim();
       final idx = first.indexOf('=');
-      if (idx > 0 && idx < first.length - 1) {
-        final name = first.substring(0, idx).trim();
-        final value = first.substring(idx + 1).trim();
-        if (name.isNotEmpty && value.isNotEmpty) {
+      if (idx <= 0) continue;
+      final name = first.substring(0, idx).trim();
+      final value = first.substring(idx + 1).trim();
+      if (name.isEmpty) continue;
+      final isDeleted =
+          value.isEmpty ||
+          value == 'deleted' ||
+          segments.skip(1).any(
+            (attr) => attr.trim().toLowerCase() == 'max-age=0',
+          );
+      if (isDeleted) {
+        if (parsed.remove(name) != null) changed = true;
+      } else {
+        if (parsed[name] != value) {
           parsed[name] = value;
+          changed = true;
         }
       }
     }
-    if (parsed.isNotEmpty) {
+    if (changed) {
       client.setCookies(parsed);
     }
   }
@@ -84,6 +99,13 @@ class JmImageLoggingInterceptor extends Interceptor {
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final req = err.requestOptions;
     final elapsed = _elapsedMs(req);
+    if (CancelToken.isCancel(err)) {
+      globalLogger.d(
+        'JM IMG CANCEL ${req.method} ${req.uri} (${elapsed}ms)',
+      );
+      handler.next(err);
+      return;
+    }
     globalLogger.e(
       'JM IMG ERR ${req.method} ${req.uri} -> '
       '${err.response?.statusCode ?? err.type} (${elapsed}ms)',

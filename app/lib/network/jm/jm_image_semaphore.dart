@@ -11,7 +11,7 @@ class JmImageSemaphore {
   int _current = 0;
   final _queue = Queue<Completer<void>>();
 
-  JmImageSemaphore(this._max);
+  JmImageSemaphore(this._max) : assert(_max > 0);
 
   Future<void> acquire() async {
     if (_current < _max) {
@@ -26,7 +26,7 @@ class JmImageSemaphore {
   void release() {
     if (_queue.isNotEmpty) {
       _queue.removeFirst().complete();
-    } else {
+    } else if (_current > 0) {
       _current--;
     }
   }

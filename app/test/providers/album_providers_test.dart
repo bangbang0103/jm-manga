@@ -91,12 +91,17 @@ void main() {
       );
       addTearDown(container.dispose);
 
+      final sub = container.listen(
+        searchProvider(const SearchRequest(keywords: '')),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
       final notifier = container.read(
         searchProvider(const SearchRequest(keywords: '')).notifier,
       );
       await Future.delayed(Duration.zero);
 
-      expect(notifier.state.valueOrNull, isEmpty);
+      expect(sub.read().valueOrNull, isEmpty);
       expect(notifier.hasMore, isFalse);
     });
 
@@ -111,13 +116,15 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final notifier = container.read(
-        searchProvider(const SearchRequest(keywords: 'one')).notifier,
+      final sub = container.listen(
+        searchProvider(const SearchRequest(keywords: 'one')),
+        (_, _) {},
       );
+      addTearDown(sub.close);
       await Future.delayed(Duration.zero);
 
-      expect(notifier.state.valueOrNull?.length, 1);
-      expect(notifier.state.valueOrNull?.first.albumId, '1');
+      expect(sub.read().valueOrNull?.length, 1);
+      expect(sub.read().valueOrNull?.first.albumId, '1');
     });
   });
 
@@ -150,12 +157,14 @@ void main() {
       );
       addTearDown(container.dispose);
 
-      final notifier = container.read(
-        categoryProvider(const CategoryKey('doujin', 'mr')).notifier,
+      final sub = container.listen(
+        categoryProvider(const CategoryKey('doujin', 'mr')),
+        (_, _) {},
       );
+      addTearDown(sub.close);
       await Future.delayed(Duration.zero);
 
-      expect(notifier.state.valueOrNull?.length, 1);
+      expect(sub.read().valueOrNull?.length, 1);
     });
   });
 

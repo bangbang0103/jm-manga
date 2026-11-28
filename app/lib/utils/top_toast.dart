@@ -16,7 +16,11 @@ class TopToast {
   }) {
     final overlay = Overlay.of(context);
     _timer?.cancel();
-    _current?.remove();
+    final previous = _current;
+    _current = null;
+    if (previous != null && previous.mounted) {
+      previous.remove();
+    }
 
     final theme = Theme.of(context);
     final (icon, backgroundColor, foregroundColor) = _style(theme, type);
@@ -26,13 +30,15 @@ class TopToast {
         top: 0,
         left: 0,
         right: 0,
-        child: SafeArea(
-          child: Center(
-            child: _ToastCard(
-              message: message,
-              icon: icon,
-              backgroundColor: backgroundColor,
-              foregroundColor: foregroundColor,
+        child: IgnorePointer(
+          child: SafeArea(
+            child: Center(
+              child: _ToastCard(
+                message: message,
+                icon: icon,
+                backgroundColor: backgroundColor,
+                foregroundColor: foregroundColor,
+              ),
             ),
           ),
         ),
@@ -43,7 +49,9 @@ class TopToast {
     overlay.insert(entry);
 
     _timer = Timer(duration, () {
-      entry.remove();
+      if (entry.mounted) {
+        entry.remove();
+      }
       if (_current == entry) _current = null;
     });
   }

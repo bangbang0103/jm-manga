@@ -71,7 +71,7 @@ class _AnimatedFavoriteButtonState extends State<AnimatedFavoriteButton>
   }
 
   bool get _animationsDisabled {
-    return MediaQuery.of(context).disableAnimations;
+    return MediaQuery.disableAnimationsOf(context);
   }
 
   void _onTapDown(_) {
@@ -99,23 +99,27 @@ class _AnimatedFavoriteButtonState extends State<AnimatedFavoriteButton>
         ? (widget.color ?? Theme.of(context).colorScheme.secondary)
         : (widget.inactiveColor ?? Theme.of(context).colorScheme.onSurfaceVariant);
 
-    return GestureDetector(
-      onTapDown: _onTapDown,
-      onTapUp: _onTapUp,
-      onTapCancel: _onTapCancel,
-      onTap: widget.onPressed == null ? null : _onTap,
-      behavior: HitTestBehavior.translucent,
-      child: AnimatedBuilder(
-        animation: _scale,
-        builder: (context, child) {
-          return Transform.scale(scale: _scale.value, child: child);
-        },
-        child: Padding(
-          padding: widget.padding,
-          child: Icon(
-            widget.isFavorite ? Icons.favorite : Icons.favorite_border,
-            color: color,
-            size: widget.size,
+    return Semantics(
+      button: true,
+      toggled: widget.isFavorite,
+      child: GestureDetector(
+        onTapDown: _onTapDown,
+        onTapUp: _onTapUp,
+        onTapCancel: _onTapCancel,
+        onTap: widget.onPressed == null ? null : _onTap,
+        behavior: HitTestBehavior.translucent,
+        child: AnimatedBuilder(
+          animation: _scale,
+          builder: (context, child) {
+            return Transform.scale(scale: _scale.value, child: child);
+          },
+          child: Padding(
+            padding: widget.padding,
+            child: Icon(
+              widget.isFavorite ? Icons.favorite : Icons.favorite_border,
+              color: color,
+              size: widget.size,
+            ),
           ),
         ),
       ),

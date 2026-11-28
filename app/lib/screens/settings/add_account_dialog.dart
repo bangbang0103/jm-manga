@@ -24,9 +24,17 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
   late final _usernameController = TextEditingController();
   late final _passwordController = TextEditingController();
   bool _loading = false;
+  bool _obscurePassword = true;
   String? _usernameError;
   String? _passwordError;
   String? _loginError;
+
+  @override
+  void dispose() {
+    _usernameController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   String _mapLoginError(BuildContext context, Object error) {
     final l10n = AppLocalizations.of(context)!;
@@ -115,6 +123,7 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
               errorText: _usernameError,
             ),
             enabled: !_loading,
+            textInputAction: TextInputAction.next,
             onChanged: (_) {
               if (_usernameError != null) {
                 setState(() => _usernameError = null);
@@ -127,9 +136,21 @@ class _AddAccountDialogState extends State<AddAccountDialog> {
             decoration: InputDecoration(
               labelText: l10n.fieldPassword,
               errorText: _passwordError,
+              suffixIcon: IconButton(
+                icon: Icon(
+                  _obscurePassword ? Icons.visibility_off : Icons.visibility,
+                ),
+                onPressed: _loading
+                    ? null
+                    : () => setState(() => _obscurePassword = !_obscurePassword),
+              ),
             ),
-            obscureText: true,
+            obscureText: _obscurePassword,
             enabled: !_loading,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) {
+              if (!_loading) _handleSubmit();
+            },
             onChanged: (_) {
               if (_passwordError != null) {
                 setState(() => _passwordError = null);

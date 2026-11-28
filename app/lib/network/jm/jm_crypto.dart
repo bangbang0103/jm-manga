@@ -53,7 +53,7 @@ class JmCrypto {
 
   static Uint8List decryptAesEcb(List<int> encrypted, List<int> key) {
     if (encrypted.length % _Aes256.blockSize != 0) {
-      throw ArgumentError('AES-ECB input length must be a multiple of 16');
+      throw FormatException('AES-ECB input length must be a multiple of 16');
     }
     final aes = _Aes256(key);
     final out = Uint8List(encrypted.length);
@@ -176,12 +176,27 @@ class _Aes256 {
   }
 
   static void _invShiftRows(Uint8List state) {
-    final copy = Uint8List.fromList(state);
-    for (var row = 0; row < 4; row++) {
-      for (var col = 0; col < 4; col++) {
-        state[row + 4 * col] = copy[row + 4 * ((col - row) & 3)];
-      }
-    }
+    // Row 1: shift right by 1 (indices 1, 5, 9, 13)
+    var temp = state[13];
+    state[13] = state[9];
+    state[9] = state[5];
+    state[5] = state[1];
+    state[1] = temp;
+
+    // Row 2: swap by 2 (indices 2<->10, 6<->14)
+    temp = state[2];
+    state[2] = state[10];
+    state[10] = temp;
+    temp = state[6];
+    state[6] = state[14];
+    state[14] = temp;
+
+    // Row 3: shift right by 3 == shift left by 1 (indices 3, 7, 11, 15)
+    temp = state[3];
+    state[3] = state[7];
+    state[7] = state[11];
+    state[11] = state[15];
+    state[15] = temp;
   }
 
   static void _invMixColumns(Uint8List state) {

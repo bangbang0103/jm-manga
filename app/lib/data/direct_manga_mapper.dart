@@ -18,7 +18,7 @@ AlbumDetail albumDetailFromJm(
 }) {
   final episodes = album.episodes.isEmpty
       ? [
-          {'photo_id': album.id, 'index': 0, 'title': 'Episode 1'},
+          {'photo_id': album.id, 'index': 0, 'title': ''},
         ]
       : album.episodes
             .map(
@@ -54,14 +54,17 @@ PhotoDetail photoDetailFromJm(JmChapter chapter, List<String> imageUrls) {
   );
 }
 
-CommentPage commentPageFromJm(JmCommentPage page, {required String Function(String) coverUrl}) {
+CommentPage commentPageFromJm(
+  JmCommentPage page, {
+  required String Function(String) coverUrl,
+}) {
   return CommentPage(
     total: page.total,
-    items: page.items.map((item) => _commentFromJm(item, coverUrl: coverUrl)).toList(),
+    items: page.items.map(_commentFromJm).toList(),
   );
 }
 
-Comment _commentFromJm(JmComment item, {required String Function(String) coverUrl}) {
+Comment _commentFromJm(JmComment item) {
   return Comment(
     id: item.id,
     uid: item.uid,
@@ -73,12 +76,13 @@ Comment _commentFromJm(JmComment item, {required String Function(String) coverUr
     addTime: item.addTime,
     photo: item.photo,
     isSpoiler: item.isSpoiler,
-    replies:
-        item.replies.map((reply) => _commentReplyFromJm(reply)).toList(),
+    replies: item.replies
+        .map((reply) => _commentReplyFromJm(reply, parentId: item.id))
+        .toList(),
   );
 }
 
-CommentReply _commentReplyFromJm(JmComment item) {
+CommentReply _commentReplyFromJm(JmComment item, {required String parentId}) {
   return CommentReply(
     id: item.id,
     uid: item.uid,
@@ -90,8 +94,6 @@ CommentReply _commentReplyFromJm(JmComment item) {
     addTime: item.addTime,
     photo: item.photo,
     isSpoiler: item.isSpoiler,
-    parentId: '',
+    parentId: parentId,
   );
 }
-
-String userAvatarUrl(String photo) => '/media/users/$photo';

@@ -17,7 +17,7 @@ void main() {
     logFile = File('${tempRoot.path}/jm_manga_app.log');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_pathProviderChannel, (call) async {
-          if (call.method == 'getApplicationDocumentsDirectory') {
+          if (call.method == 'getApplicationSupportDirectory') {
             return tempRoot.path;
           }
           return null;

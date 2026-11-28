@@ -34,17 +34,7 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
     super.dispose();
   }
 
-  bool _isValidProxy(String value) {
-    final trimmed = value.trim();
-    if (trimmed.isEmpty) return true;
-    Uri? uri;
-    if (trimmed.contains('://')) {
-      uri = Uri.tryParse(trimmed);
-    } else {
-      uri = Uri.tryParse('http://$trimmed');
-    }
-    return uri != null && uri.host.isNotEmpty && uri.port > 0;
-  }
+  bool _isValidProxy(String value) => isValidHttpProxyInput(value);
 
   Future<void> _save() async {
     final l10n = AppLocalizations.of(context)!;
@@ -73,6 +63,7 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
   Future<void> _test() async {
     final l10n = AppLocalizations.of(context)!;
     final value = _controller.text.trim();
+    if (value.isEmpty) return;
 
     if (!_isValidProxy(value)) {
       setState(() => _error = l10n.proxyInvalid);
@@ -99,92 +90,101 @@ class _ProxySettingsScreenState extends ConsumerState<ProxySettingsScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final current = ref.watch(configProvider).proxyUrl;
+    final current = ref.watch(configProvider.select((c) => c.proxyUrl));
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.proxyTitle)),
-      body: MaxWidthCenter(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(l10n.proxyTitle, style: theme.textTheme.titleSmall),
-                      const SizedBox(height: 8),
-                      Text(
-                        l10n.proxySubtitle,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+      body: SafeArea(
+        child: MaxWidthCenter(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l10n.proxyTitle, style: theme.textTheme.titleSmall),
+                        const SizedBox(height: 8),
+                        Text(
+                          l10n.proxySubtitle,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      TextField(
-                        controller: _controller,
-                        decoration: InputDecoration(
-                          labelText: l10n.proxyTitle,
-                          hintText: l10n.proxyHint,
-                          errorText: _error,
-                          border: const OutlineInputBorder(),
+                        const SizedBox(height: 16),
+                        TextField(
+                          controller: _controller,
+                          decoration: InputDecoration(
+                            labelText: l10n.proxyTitle,
+                            hintText: l10n.proxyHint,
+                            errorText: _error,
+                            border: const OutlineInputBorder(),
+                          ),
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _save(),
                         ),
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.done,
-                        onSubmitted: (_) => _save(),
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        l10n.proxyProtocolHint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
+                        const SizedBox(height: 12),
+                        Text(
+                          l10n.proxyProtocolHint,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              if (current != null && current.isNotEmpty)
-                Text(
-                  '${l10n.proxyTitle}: $current',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              const Spacer(),
-              FilledButton.tonal(
-                onPressed: _testing ? null : _test,
-                child: _testing
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(l10n.proxyTest),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: _clear,
-                      child: Text(l10n.actionClear),
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      onPressed: _save,
-                      child: Text(l10n.actionSave),
+                ),
+                const SizedBox(height: 16),
+                if (current != null && current.isNotEmpty)
+                  Text(
+                    '${l10n.proxyTitle}: $current',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                ],
-              ),
-            ],
+                const SizedBox(height: 24),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _controller,
+                  builder: (context, textValue, _) {
+                    final canTest =
+                        !_testing && textValue.text.trim().isNotEmpty;
+                    return FilledButton.tonal(
+                      onPressed: canTest ? _test : null,
+                      child: _testing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Text(l10n.proxyTest),
+                    );
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: _clear,
+                        child: Text(l10n.actionClear),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: _save,
+                        child: Text(l10n.actionSave),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

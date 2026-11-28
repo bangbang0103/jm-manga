@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../local/local_manga_store.dart';
 import '../models/jm_account.dart';
 import '../utils/account_secret_store.dart';
 import '../utils/app_logger.dart';
@@ -32,11 +34,13 @@ final selectedAccountProvider = Provider<JmAccount?>((ref) {
 class AccountNotifier extends StateNotifier<List<JmAccount>> {
   static const _key = 'jm_accounts';
 
+  late final Future<void> _loadFuture;
+
   AccountNotifier() : super([]) {
-    _load();
+    _loadFuture = _load();
   }
 
-  static String _passwordKey(String id) => 'jm_account_password_$id';
+  Future<void> _ensureLoaded() => _loadFuture;
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -47,12 +51,12 @@ class AccountNotifier extends StateNotifier<List<JmAccount>> {
     try {
       list = jsonDecode(json) as List<dynamic>;
     } catch (e) {
-      // 整体 JSON 损坏，无法恢复任何条目，清空并记录日志。
       globalLogger.w(
         'Persisted account list is corrupted, clearing it',
         error: e,
       );
-      state = [];
+      await prefs.remove(_key);
+      if (mounted) state = [];
       return;
     }
 
@@ -60,22 +64,25 @@ class AccountNotifier extends StateNotifier<List<JmAccount>> {
     for (final item in list) {
       try {
         final account = JmAccount.fromJson(item as Map<String, dynamic>);
-        final password = await SecureStorage.read(_passwordKey(account.id));
-        accounts.add(account.copyWith(password: password));
+        final readResult = await SecureStorage.readChecked(
+          AccountSecretStore.passwordKey(account.id),
+        );
+        accounts.add(
+          account.copyWith(
+            password: readResult.ok ? readResult.value : null,
+          ),
+        );
       } catch (e) {
-        // 单个条目损坏时跳过，保留其余账号。
         globalLogger.w('Skipping corrupted account entry', error: e);
       }
     }
-    state = accounts;
+    if (mounted) {
+      state = accounts;
+    }
   }
 
-  Future<void> _save(List<JmAccount> accounts) async {
+  Future<void> _savePublicList(List<JmAccount> accounts) async {
     final prefs = await SharedPreferences.getInstance();
-    // 敏感字段单独加密存储，JSON 中只保留非敏感字段
-    for (final account in accounts) {
-      await SecureStorage.write(_passwordKey(account.id), account.password);
-    }
     await prefs.setString(
       _key,
       jsonEncode(accounts.map((a) => a.toPublicJson()).toList()),
@@ -83,49 +90,83 @@ class AccountNotifier extends StateNotifier<List<JmAccount>> {
   }
 
   Future<void> addAccount(JmAccount account) async {
+    await _ensureLoaded();
+    final normalizedUsername = account.username?.trim();
+    final normalizedAccount = account.isAnonymous
+        ? account
+        : account.copyWith(username: normalizedUsername);
+
     if (state.any(
       (a) =>
           !a.isAnonymous &&
-          !account.isAnonymous &&
-          a.username == account.username,
+          !normalizedAccount.isAnonymous &&
+          a.username?.trim() == normalizedUsername,
     )) {
       throw Exception('Account already exists');
     }
-    final updated = [...state, account];
-    await _save(updated);
-    state = updated;
+
+    final updated = [...state, normalizedAccount];
+    // 仅持久化新增账号的密码，避免重放读写影响其他账号。
+    if (normalizedAccount.password != null &&
+        normalizedAccount.password!.isNotEmpty) {
+      await SecureStorage.write(
+        AccountSecretStore.passwordKey(normalizedAccount.id),
+        normalizedAccount.password,
+      );
+    }
+    await _savePublicList(updated);
+    if (mounted) {
+      state = updated;
+    }
   }
 
   Future<void> removeAccount(String id) async {
+    await _ensureLoaded();
     final matches = state.where((a) => a.id == id);
     if (matches.isEmpty) return;
     final account = matches.first;
     final updated = state.where((a) => a.id != id).toList();
     await AccountSecretStore.clearAccountSecrets(account);
-    await _save(updated);
-    state = updated;
+    final username = account.username?.trim();
+    if (!account.isAnonymous && username != null && username.isNotEmpty) {
+      try {
+        await LocalMangaStore().clearOwnerData('jm:$username');
+      } catch (_) {
+        // 清理本地 SQLite 失败不应阻断删号流程。
+      }
+    }
+    await _savePublicList(updated);
+    if (mounted) {
+      state = updated;
+    }
   }
 }
 
 class CurrentAccountIdNotifier extends StateNotifier<String?> {
   static const _key = 'current_jm_account_id';
 
+  late final Future<void> _loadFuture;
+
   CurrentAccountIdNotifier() : super(null) {
-    _load();
+    _loadFuture = _load();
   }
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     state = prefs.getString(_key);
   }
 
   Future<void> select(String? id) async {
+    await _loadFuture;
     final prefs = await SharedPreferences.getInstance();
     if (id == null) {
       await prefs.remove(_key);
     } else {
       await prefs.setString(_key, id);
     }
-    state = id;
+    if (mounted) {
+      state = id;
+    }
   }
 }

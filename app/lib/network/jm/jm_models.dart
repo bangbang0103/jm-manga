@@ -120,7 +120,7 @@ class JmAlbum {
 
   factory JmAlbum.fromJson(Map<String, dynamic> json) {
     return JmAlbum(
-      id: json['id'].toString(),
+      id: (json['id'] ?? '').toString(),
       title: (json['name'] ?? '').toString(),
       description: (json['description'] ?? '').toString(),
       authors: _asStringList(json['author']),
@@ -177,7 +177,7 @@ class JmChapter {
   });
 
   factory JmChapter.fromJson(Map<String, dynamic> json) {
-    final id = json['id'].toString();
+    final id = (json['id'] ?? '').toString();
     final seriesId = (json['series_id'] ?? '').toString();
     // JM 单本（无系列）时 series_id 为 0，album id 即本章 id。
     final albumId = (seriesId.isEmpty || seriesId == '0') ? id : seriesId;
@@ -199,7 +199,7 @@ class JmChapter {
   /// 该接口的 `images` 为 `[{"page": 1, "image": "https://.../media/photos/<id>/<name>?..."}]`
   /// 对象数组，需按 `page` 排序并提取文件名。
   factory JmChapter.fromComicReadJson(Map<String, dynamic> json) {
-    final id = json['id'].toString();
+    final id = (json['id'] ?? '').toString();
     final seriesId = (json['series_id'] ?? '').toString();
     final albumId = (seriesId.isEmpty || seriesId == '0') ? id : seriesId;
     final rawImages = json['images'] as List<dynamic>? ?? const [];
@@ -295,7 +295,8 @@ class JmComment {
   });
 
   factory JmComment.fromJson(Map<String, dynamic> json) {
-    final exp = json['expinfo'] as Map<String, dynamic>?;
+    final rawExp = json['expinfo'];
+    final exp = rawExp is Map ? rawExp.cast<String, dynamic>() : null;
     final photo = json['photo']?.toString();
     final isDefaultAvatar =
         photo == null ||

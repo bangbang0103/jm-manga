@@ -63,11 +63,22 @@ class _ImagePlaceholderState extends State<ImagePlaceholder>
     _controller = AnimationController(
       duration: const Duration(milliseconds: 1200),
       vsync: this,
-    )..repeat(reverse: true);
+    );
     _opacity = Tween<double>(
       begin: 0.7,
       end: 1.0,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeInOut));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _controller.value = 1.0;
+    } else if (!_controller.isAnimating) {
+      _controller.repeat(reverse: true);
+    }
   }
 
   @override
@@ -159,7 +170,7 @@ class ImageErrorPlaceholder extends StatelessWidget {
       ],
     );
 
-    return Container(
+    return Material(
       color: theme.colorScheme.errorContainer,
       child: onRetry == null
           ? Center(child: content)

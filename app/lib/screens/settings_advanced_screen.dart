@@ -95,7 +95,7 @@ class SettingsAdvancedScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final config = ref.watch(configProvider);
+    final logLevel = ref.watch(configProvider.select((c) => c.logLevel));
 
     return Scaffold(
       appBar: AppBar(title: Text(l10n.advancedSettingsTitle)),
@@ -121,8 +121,6 @@ class SettingsAdvancedScreen extends ConsumerWidget {
                   trailing: const Icon(Icons.chevron_right),
                   onTap: () => context.push('/proxy'),
                 ),
-                // 自定义域名（BETA）入口已随自托管加速服务的移除而隐藏；
-                // 底层配置能力保留，已设置过自定义域名的老用户不受影响。
               ],
             ),
             const SizedBox(height: 16),
@@ -135,13 +133,12 @@ class SettingsAdvancedScreen extends ConsumerWidget {
                   title: Text(l10n.settingsLogLevelTitle),
                   subtitle: Text(l10n.settingsLogLevelSubtitle),
                   trailing: Text(
-                    _levelLabel(l10n, config.logLevel),
+                    _levelLabel(l10n, logLevel),
                     style: theme.textTheme.bodyMedium?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
-                  onTap: () =>
-                      _showLogLevelSheet(context, ref, config.logLevel),
+                  onTap: () => _showLogLevelSheet(context, ref, logLevel),
                 ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(

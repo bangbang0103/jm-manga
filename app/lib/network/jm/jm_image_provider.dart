@@ -50,9 +50,10 @@ class JmDecodedImageProvider extends ImageProvider<JmDecodedImageProvider> {
   bool operator ==(Object other) {
     return other is JmDecodedImageProvider &&
         other.url == url &&
-        other.scale == scale;
+        other.scale == scale &&
+        identical(other.service, service);
   }
 
   @override
-  int get hashCode => Object.hash(url, scale);
+  int get hashCode => Object.hash(url, scale, identityHashCode(service));
 }

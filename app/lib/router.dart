@@ -2,25 +2,26 @@ import 'package:animations/animations.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import 'models/app_update_info.dart';
+import 'models/reader_initial_data.dart';
 import 'screens/album_detail_screen.dart';
 import 'screens/cache_screen.dart';
 import 'screens/category_screen.dart';
-import 'screens/custom_domain_settings_screen.dart';
 import 'screens/faq_screen.dart';
 import 'screens/logs_screen.dart';
 import 'screens/main_screen.dart';
 import 'screens/proxy_settings_screen.dart';
 import 'screens/reader_screen.dart';
 import 'screens/search_screen.dart';
+import 'screens/settings/update_detail_screen.dart';
 import 'screens/settings_advanced_screen.dart';
-import 'models/reader_initial_data.dart';
 
 CustomTransitionPage<void> _buildPage({
   required BuildContext context,
   required GoRouterState state,
   required Widget child,
 }) {
-  final disableAnimations = MediaQuery.of(context).disableAnimations;
+  final disableAnimations = MediaQuery.disableAnimationsOf(context);
   final theme = Theme.of(context);
   return CustomTransitionPage<void>(
     key: state.pageKey,
@@ -41,6 +42,7 @@ CustomTransitionPage<void> _buildPage({
 
 final router = GoRouter(
   initialLocation: '/',
+  errorBuilder: (context, state) => const MainScreen(),
   routes: [
     GoRoute(
       path: '/',
@@ -133,14 +135,6 @@ final router = GoRouter(
       ),
     ),
     GoRoute(
-      path: '/settings/custom-domain',
-      pageBuilder: (context, state) => _buildPage(
-        context: context,
-        state: state,
-        child: const CustomDomainSettingsScreen(),
-      ),
-    ),
-    GoRoute(
       path: '/faq',
       pageBuilder: (context, state) =>
           _buildPage(context: context, state: state, child: const FaqScreen()),
@@ -152,6 +146,24 @@ final router = GoRouter(
         state: state,
         child: const SettingsAdvancedScreen(),
       ),
+    ),
+    GoRoute(
+      path: '/update-detail',
+      pageBuilder: (context, state) {
+        final extra = state.extra;
+        if (extra is! AppUpdateInfo) {
+          return _buildPage(
+            context: context,
+            state: state,
+            child: const MainScreen(initialIndex: 3),
+          );
+        }
+        return _buildPage(
+          context: context,
+          state: state,
+          child: UpdateDetailScreen(info: extra),
+        );
+      },
     ),
   ],
 );

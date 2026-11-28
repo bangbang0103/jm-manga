@@ -37,6 +37,12 @@ class FakeApiRepository implements MangaRepository {
   }) async => [AlbumItem(albumId: '1', title: 'Favorite One', tags: [])];
 
   @override
+  Future<Set<String>> getFavoriteIds() async {
+    final items = await getFavorites();
+    return {for (final item in items) item.albumId};
+  }
+
+  @override
   Future<Map<String, dynamic>> syncFavorites({
     String folderId = '0',
     int page = 1,

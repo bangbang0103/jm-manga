@@ -6,7 +6,10 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class LocalDatabase {
+  static const int currentVersion = 3;
+
   static Database? _instance;
+  static Future<Database>? _openFuture;
   static bool _ffiInitialized = false;
 
   /// sqflite 原生插件仅支持 iOS/Android/macOS，Windows/Linux 走 ffi。
@@ -15,7 +18,19 @@ class LocalDatabase {
       (defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.linux);
 
-  static Future<Database> get instance async => _instance ??= await _open();
+  static Future<Database> get instance {
+    final existing = _instance;
+    if (existing != null && existing.isOpen) {
+      return Future.value(existing);
+    }
+    return _openFuture ??= _open().then((db) {
+      _instance = db;
+      return db;
+    }).catchError((Object error, StackTrace stackTrace) {
+      _openFuture = null;
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+  }
 
   static Future<Database> _open() async {
     final String databasesPath;
@@ -34,13 +49,21 @@ class LocalDatabase {
 
     return openDatabase(
       path,
-      version: 2,
-      onCreate: _onCreate,
-      onUpgrade: _onUpgrade,
+      version: currentVersion,
+      onConfigure: onConfigure,
+      onCreate: onCreate,
+      onUpgrade: onUpgrade,
     );
   }
 
-  static FutureOr<void> _onCreate(Database db, int version) async {
+  @visibleForTesting
+  static FutureOr<void> onConfigure(Database db) async {
+    await db.rawQuery('PRAGMA busy_timeout = 5000');
+    await db.rawQuery('PRAGMA journal_mode = WAL');
+  }
+
+  @visibleForTesting
+  static FutureOr<void> onCreate(Database db, int version) async {
     await db.execute('''
       CREATE TABLE reading_progress (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,8 +82,8 @@ class LocalDatabase {
     ''');
 
     await db.execute('''
-      CREATE INDEX idx_progress_owner_album
-      ON reading_progress(owner_key, album_id)
+      CREATE INDEX idx_progress_owner_album_read
+      ON reading_progress(owner_key, album_id, last_read_at DESC)
     ''');
 
     await db.execute('''
@@ -82,20 +105,33 @@ class LocalDatabase {
     ''');
 
     await db.execute('''
-      CREATE INDEX idx_favorites_owner
-      ON favorites(owner_key)
+      CREATE INDEX idx_favorites_owner_cached
+      ON favorites(owner_key, cached_at DESC)
     ''');
 
     await _createChapterManifests(db);
   }
 
-  static FutureOr<void> _onUpgrade(
+  @visibleForTesting
+  static FutureOr<void> onUpgrade(
     Database db,
     int oldVersion,
     int newVersion,
   ) async {
     if (oldVersion < 2) {
       await _createChapterManifests(db);
+    }
+    if (oldVersion < 3) {
+      await db.execute('DROP INDEX IF EXISTS idx_progress_owner_album');
+      await db.execute('DROP INDEX IF EXISTS idx_favorites_owner');
+      await db.execute('''
+        CREATE INDEX IF NOT EXISTS idx_progress_owner_album_read
+        ON reading_progress(owner_key, album_id, last_read_at DESC)
+      ''');
+      await db.execute('''
+        CREATE INDEX IF NOT EXISTS idx_favorites_owner_cached
+        ON favorites(owner_key, cached_at DESC)
+      ''');
     }
   }
 

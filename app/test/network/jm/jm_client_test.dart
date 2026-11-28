@@ -174,32 +174,6 @@ void main() {
       expect(toggleRequest.headers['Cookie'], 'AVS=session-token');
     });
 
-    test(
-      'cycles through custom API domains then falls back to official',
-      () async {
-        final adapter = _ConditionalApiAdapter(
-          failHosts: const {'api.local'},
-          successData: _favoriteData,
-        );
-        final client = JmClient(
-          dio: Dio()..httpClientAdapter = adapter,
-          domains: const JmDomainConfig(apiDomains: ['fallback.test']),
-          customApiDomains: const ['http://api.local:8080'],
-          timestampProvider: () => 1700566805,
-          autoUpdateDomains: false,
-        );
-
-        // Custom domain fails, then fallback succeeds.
-        final result = await client.getFavoritePage(page: 1);
-        expect(result.items, isNotEmpty);
-
-        expect(adapter.requests.length, 2);
-        expect(adapter.requests.first.uri.host, 'api.local');
-        expect(adapter.requests.first.uri.port, 8080);
-        expect(adapter.requests.last.uri.host, 'fallback.test');
-      },
-    );
-
     test('close shuts down the underlying dio and is idempotent', () async {
       final adapter = _ClosableAdapter();
       final client = JmClient(
@@ -345,23 +319,48 @@ void main() {
       );
     });
 
-    test('registerImageDomain prepends host after custom image domains', () {
+    test('registerImageDomain prepends host to image domains', () {
       final client = JmClient(
         domains: const JmDomainConfig(
           imageDomains: ['old1.example.test', 'old2.example.test'],
         ),
-        customImageDomains: const ['https://custom.example.test'],
       );
 
       final registered = client.registerImageDomain('https://fresh.example.test/');
       expect(registered, 'fresh.example.test');
       expect(client.imageDomains, [
-        'custom.example.test',
         'fresh.example.test',
         'old1.example.test',
         'old2.example.test',
       ]);
     });
+
+    test(
+      'getScramblePage tries each API domain once without infinite loop',
+      () async {
+        final adapter = _ConditionalApiAdapter(
+          failHosts: const {'d1.example.test', 'd2.example.test'},
+          successData: '',
+        );
+        final client = JmClient(
+          dio: Dio()..httpClientAdapter = adapter,
+          domains: const JmDomainConfig(
+            apiDomains: ['d1.example.test', 'd2.example.test'],
+          ),
+          timestampProvider: () => 1700566805,
+          autoUpdateDomains: false,
+        );
+
+        await expectLater(
+          client.getScramblePage('12345'),
+          throwsA(isA<DioException>()),
+        );
+        expect(
+          adapter.requests.map((r) => r.uri.host).toList(),
+          ['d1.example.test', 'd2.example.test'],
+        );
+      },
+    );
 
     test('getChapter falls back to /comic_read when /chapter fails', () async {
       final adapter = _PathRoutingAdapter({

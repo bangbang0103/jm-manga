@@ -2,68 +2,78 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// 通用分页列表 Notifier 基类。
-///
-/// 收敛了 Search / Rankings / Category / AlbumComments 四个分页 Notifier
-/// 的公共逻辑：页码跟踪、加载更多去重、`hasMore` 判断、追加合并与错误态。
-///
-/// 子类只需实现 [fetchPage]、[itemsOf]、[merge]，并在构造函数中决定是否
-/// 立即调用 [load]。
 abstract class PagedListNotifier<T> extends StateNotifier<AsyncValue<T>> {
-  /// 默认分页大小，用于判断当前页拉满后是否还有下一页。
   static const defaultPageSize = 20;
 
   int _page = 1;
   bool _loadingMore = false;
   bool _hasMore = true;
+  int _requestId = 0;
+  final ValueNotifier<bool> loadingMoreListenable = ValueNotifier<bool>(false);
 
   PagedListNotifier() : super(const AsyncValue.loading());
 
   bool get hasMore => _hasMore;
   bool get isLoadingMore => _loadingMore;
 
-  /// 判断 `hasMore` 时使用的页大小，默认 [defaultPageSize]。
   int get pageSize => defaultPageSize;
 
-  /// 拉取第 [page] 页数据。
   Future<T> fetchPage(int page);
 
-  /// 从一页结果中取出条目列表，用于空页和 `hasMore` 判断。
   List<Object?> itemsOf(T pageData);
 
-  /// 把新拉取的一页 [next] 合并到当前状态 [current]（追加模式）。
-  /// [current] 为 null 时直接返回 [next]。
   T merge(T? current, T next);
 
-  /// 重新从第一页加载。
   Future<void> load() async {
+    if (!mounted) return;
+    _requestId += 1;
     _page = 1;
     _hasMore = true;
+    _setLoadingMore(false);
     state = const AsyncValue.loading();
-    await _fetch(page: _page);
+    await _fetch(page: _page, requestId: _requestId);
   }
 
   Future<void> refresh() => load();
 
   Future<void> loadMore() async {
     if (_loadingMore || !_hasMore) return;
-    _loadingMore = true;
+    final requestId = _requestId;
+    _setLoadingMore(true);
     try {
-      await _fetch(page: _page + 1, append: true);
+      await _fetch(page: _page + 1, append: true, requestId: requestId);
     } finally {
-      _loadingMore = false;
+      if (requestId == _requestId) {
+        _setLoadingMore(false);
+      }
     }
   }
 
-  /// 子类在不需要发起请求时使用：直接置为给定数据并关闭分页。
-  @protected
-  void completeWithoutResults(T empty) {
-    _hasMore = false;
-    state = AsyncValue.data(empty);
+  void _setLoadingMore(bool value) {
+    _loadingMore = value;
+    if (mounted) {
+      loadingMoreListenable.value = value;
+    }
   }
 
-  Future<void> _fetch({required int page, bool append = false}) async {
+  @protected
+  void completeWithoutResults(T empty) {
+    _requestId += 1;
+    _hasMore = false;
+    _setLoadingMore(false);
+    if (mounted) {
+      state = AsyncValue.data(empty);
+    }
+  }
+
+  Future<void> _fetch({
+    required int page,
+    required int requestId,
+    bool append = false,
+  }) async {
     try {
       final results = await fetchPage(page);
+      if (!mounted || requestId != _requestId) return;
       final items = itemsOf(results);
       if (items.isEmpty) {
         _hasMore = false;
@@ -72,19 +82,26 @@ abstract class PagedListNotifier<T> extends StateNotifier<AsyncValue<T>> {
         _hasMore = items.length >= pageSize;
       }
 
-      if (mounted) {
-        state = AsyncValue.data(
-          append ? merge(state.valueOrNull, results) : results,
-        );
-      }
+      state = AsyncValue.data(
+        append ? merge(state.valueOrNull, results) : results,
+      );
     } catch (e, st) {
-      if (mounted) state = AsyncValue.error(e, st);
+      if (!mounted || requestId != _requestId) return;
+      // 分页追加失败时不销毁已有列表，仅在首屏加载失败时置为 error 态。
+      if (!append || !state.hasValue) {
+        state = AsyncValue.error(e, st);
+      }
     }
+  }
+
+  @override
+  void dispose() {
+    loadingMoreListenable.dispose();
+    super.dispose();
   }
 }
 
-/// 状态本身就是 `List<Item>` 的分页 Notifier，提供默认的 [itemsOf] 与
-/// [merge] 实现，子类只需实现 [fetchPage]。
+/// 状态本身就是 `List<Item>` 的分页 Notifier。
 abstract class ListPagedNotifier<Item> extends PagedListNotifier<List<Item>> {
   @override
   List<Item> itemsOf(List<Item> pageData) => pageData;

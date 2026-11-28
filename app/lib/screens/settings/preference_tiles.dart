@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -88,7 +86,21 @@ class PreloadTile extends ConsumerStatefulWidget {
 }
 
 class _PreloadTileState extends ConsumerState<PreloadTile> {
-  Timer? _debounce;
+  late int _draftValue;
+
+  @override
+  void initState() {
+    super.initState();
+    _draftValue = widget.value.clamp(0, 20);
+  }
+
+  @override
+  void didUpdateWidget(covariant PreloadTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != oldWidget.value) {
+      _draftValue = widget.value.clamp(0, 20);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -105,23 +117,23 @@ class _PreloadTileState extends ConsumerState<PreloadTile> {
               children: [
                 Text(l10n.preloadTitle, style: theme.textTheme.titleSmall),
                 Text(
-                  widget.value.toString(),
+                  _draftValue.toString(),
                   style: theme.textTheme.titleSmall,
                 ),
               ],
             ),
             Slider(
-              value: widget.value.toDouble(),
+              value: _draftValue.toDouble(),
               min: 0,
               max: 20,
               divisions: 20,
-              label: widget.value.toString(),
+              label: _draftValue.toString(),
               onChanged: (v) {
-                final count = v.round();
-                _debounce?.cancel();
-                _debounce = Timer(const Duration(milliseconds: 300), () {
-                  ref.read(configProvider.notifier).setPreloadCount(count);
-                });
+                setState(() => _draftValue = v.round().clamp(0, 20));
+              },
+              onChangeEnd: (v) {
+                final count = v.round().clamp(0, 20);
+                ref.read(configProvider.notifier).setPreloadCount(count);
               },
             ),
             Text(
@@ -134,12 +146,6 @@ class _PreloadTileState extends ConsumerState<PreloadTile> {
         ),
       ),
     );
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
   }
 }
 

@@ -3,6 +3,7 @@ import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../models/album.dart';
 import '../providers/album_providers.dart';
 import '../providers/config_provider.dart';
 import '../providers/repository_provider.dart';
@@ -100,6 +101,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     );
 
     if (confirmed == true) {
+      if (!mounted) return;
       await ref.read(searchHistoryProvider.notifier).clear();
       if (mounted) {
         TopToast.show(
@@ -125,21 +127,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final request = SearchRequest(keywords: _query);
     final results = _query.isNotEmpty
         ? ref.watch(searchProvider(request))
-        : const AsyncValue<List<dynamic>>.data([]);
+        : const AsyncValue<List<AlbumItem>>.data([]);
     final history = ref.watch(searchHistoryProvider);
 
     return Scaffold(
       appBar: AppBar(
-        title: TextField(
-          controller: _controller,
-          decoration: InputDecoration(
-            hintText: l10n.searchHint,
-            hintStyle: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-            border: InputBorder.none,
-          ),
-          style: theme.textTheme.bodyLarge,
-          onChanged: _onSearchChanged,
-          onSubmitted: (_) => _search(saveToHistory: true),
+        title: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) {
+            return TextField(
+              controller: _controller,
+              decoration: InputDecoration(
+                hintText: l10n.searchHint,
+                hintStyle: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                border: InputBorder.none,
+                suffixIcon: value.text.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _controller.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+              ),
+              style: theme.textTheme.bodyLarge,
+              onChanged: _onSearchChanged,
+              onSubmitted: (_) => _search(saveToHistory: true),
+            );
+          },
         ),
         actions: [
           Padding(
@@ -180,7 +196,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       return false;
                     },
                     child: _SearchGrid(
-                      items: items.cast<dynamic>(),
+                      items: items,
                       hasMore: notifier.hasMore,
                     ),
                   ),
@@ -262,7 +278,7 @@ class _SearchHistoryView extends StatelessWidget {
 }
 
 class _SearchGrid extends ConsumerWidget {
-  final List<dynamic> items;
+  final List<AlbumItem> items;
   final bool hasMore;
 
   const _SearchGrid({required this.items, required this.hasMore});
@@ -283,9 +299,9 @@ class _SearchGrid extends ConsumerWidget {
     }
 
     final favoriteIdsAsync = ref.watch(favoriteAlbumIdsProvider);
-    final gridDensity = ref.watch(configProvider).gridDensity;
+    final gridDensity = ref.watch(configProvider.select((c) => c.gridDensity));
 
-    return StaggeredGrid<dynamic>(
+    return StaggeredGrid<AlbumItem>(
       items: items,
       gridDelegate: coverGridDelegate(gridDensity),
       loadingIndicator: hasMore ? const AppLoadingIndicator(size: 24) : null,

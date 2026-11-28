@@ -160,7 +160,7 @@ void main() {
     testWidgets('ReaderScreen renders page list', (WidgetTester tester) async {
       await tester.pumpWidget(testable(const ReaderScreen(photoId: '999')));
       await tester.pumpAndSettle();
-      expect(find.text('Page 1 / 0'), findsOneWidget);
+      expect(find.text('Page 0 / 0'), findsOneWidget);
     });
 
     testWidgets('SettingsScreen renders accounts and cache', (

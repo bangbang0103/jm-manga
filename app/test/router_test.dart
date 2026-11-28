@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -60,11 +62,13 @@ void main() {
         ],
       );
 
-      router.push('/album/1');
+      unawaited(router.push('/album/1'));
       await tester.pumpAndSettle();
-      router.push(
-        '/reader/ep1',
-        extra: ReaderInitialData(album: album, progressList: const []),
+      unawaited(
+        router.push(
+          '/reader/ep1',
+          extra: ReaderInitialData(album: album, progressList: const []),
+        ),
       );
       await tester.pumpAndSettle();
 

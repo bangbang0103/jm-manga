@@ -188,12 +188,6 @@ abstract class AppLocalizations {
   /// **'Load failed'**
   String get imageLoadFailed;
 
-  /// No description provided for @imageLoadRetryHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Tap to retry'**
-  String get imageLoadRetryHint;
-
   /// No description provided for @actionLogin.
   ///
   /// In en, this message translates to:
@@ -217,12 +211,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Search manga...'**
   String get searchHint;
-
-  /// No description provided for @searchPrompt.
-  ///
-  /// In en, this message translates to:
-  /// **'Enter a keyword to search'**
-  String get searchPrompt;
 
   /// No description provided for @searchNoResults.
   ///
@@ -299,7 +287,7 @@ abstract class AppLocalizations {
   /// No description provided for @tabRecentRead.
   ///
   /// In en, this message translates to:
-  /// **'RecentRead'**
+  /// **'Recent Read'**
   String get tabRecentRead;
 
   /// No description provided for @favoriteSearchHint.
@@ -437,25 +425,25 @@ abstract class AppLocalizations {
   /// No description provided for @sortBy.
   ///
   /// In en, this message translates to:
-  /// **'SortBy'**
+  /// **'Sort By'**
   String get sortBy;
 
   /// No description provided for @sortTopView.
   ///
   /// In en, this message translates to:
-  /// **'TopView'**
+  /// **'Top View'**
   String get sortTopView;
 
   /// No description provided for @sortTopFavorite.
   ///
   /// In en, this message translates to:
-  /// **'TopFavorite'**
+  /// **'Top Favorite'**
   String get sortTopFavorite;
 
   /// No description provided for @sortTopRate.
   ///
   /// In en, this message translates to:
-  /// **'TopRate'**
+  /// **'Top Rate'**
   String get sortTopRate;
 
   /// No description provided for @rankingsEmpty.
@@ -589,12 +577,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No comments yet'**
   String get commentsEmpty;
-
-  /// No description provided for @commentsLoadMore.
-  ///
-  /// In en, this message translates to:
-  /// **'Loading…'**
-  String get commentsLoadMore;
 
   /// No description provided for @commentsNoMore.
   ///
@@ -1175,7 +1157,7 @@ abstract class AppLocalizations {
   /// No description provided for @advancedProxySubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Configure an HTTP / SOCKS5 proxy to bypass network restrictions'**
+  /// **'Configure an HTTP proxy to bypass network restrictions'**
   String get advancedProxySubtitle;
 
   /// No description provided for @advancedViewLogsTitle.
@@ -1211,7 +1193,7 @@ abstract class AppLocalizations {
   /// No description provided for @proxyInvalid.
   ///
   /// In en, this message translates to:
-  /// **'Please enter a valid proxy address'**
+  /// **'Please enter a valid HTTP proxy address'**
   String get proxyInvalid;
 
   /// No description provided for @proxySaved.
@@ -1250,186 +1232,6 @@ abstract class AppLocalizations {
   /// **'Make sure the HTTP proxy supports the CONNECT method for HTTPS traffic.'**
   String get proxyProtocolHint;
 
-  /// No description provided for @customDomainTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Custom Domain'**
-  String get customDomainTitle;
-
-  /// No description provided for @customDomainSubtitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Custom domains take priority. Leave blank to use the built-in domains.'**
-  String get customDomainSubtitle;
-
-  /// No description provided for @customDomainApiLabel.
-  ///
-  /// In en, this message translates to:
-  /// **'API Domains'**
-  String get customDomainApiLabel;
-
-  /// No description provided for @customDomainImageLabel.
-  ///
-  /// In en, this message translates to:
-  /// **'Image Domains'**
-  String get customDomainImageLabel;
-
-  /// No description provided for @customDomainHint.
-  ///
-  /// In en, this message translates to:
-  /// **'example.com or https://192.168.1.2:8080'**
-  String get customDomainHint;
-
-  /// No description provided for @customDomainTest.
-  ///
-  /// In en, this message translates to:
-  /// **'Test all connections'**
-  String get customDomainTest;
-
-  /// No description provided for @customDomainTestSuccess.
-  ///
-  /// In en, this message translates to:
-  /// **'All connections successful'**
-  String get customDomainTestSuccess;
-
-  /// No description provided for @customDomainTestFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Some connections failed'**
-  String get customDomainTestFailed;
-
-  /// No description provided for @customDomainNoDomainToTest.
-  ///
-  /// In en, this message translates to:
-  /// **'No domain to test'**
-  String get customDomainNoDomainToTest;
-
-  /// No description provided for @customDomainAddHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Add domain'**
-  String get customDomainAddHint;
-
-  /// No description provided for @customDomainEmpty.
-  ///
-  /// In en, this message translates to:
-  /// **'No custom domains. Add one below.'**
-  String get customDomainEmpty;
-
-  /// No description provided for @customDomainLatency.
-  ///
-  /// In en, this message translates to:
-  /// **'{ms}ms'**
-  String customDomainLatency(Object ms);
-
-  /// No description provided for @customDomainLatencyFailed.
-  ///
-  /// In en, this message translates to:
-  /// **'Failed'**
-  String get customDomainLatencyFailed;
-
-  /// No description provided for @customDomainAdded.
-  ///
-  /// In en, this message translates to:
-  /// **'Added'**
-  String get customDomainAdded;
-
-  /// No description provided for @customDomainMoveUp.
-  ///
-  /// In en, this message translates to:
-  /// **'Move up'**
-  String get customDomainMoveUp;
-
-  /// No description provided for @customDomainMoveDown.
-  ///
-  /// In en, this message translates to:
-  /// **'Move down'**
-  String get customDomainMoveDown;
-
-  /// No description provided for @customDomainDelete.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete'**
-  String get customDomainDelete;
-
-  /// No description provided for @customDomainSaved.
-  ///
-  /// In en, this message translates to:
-  /// **'Saved'**
-  String get customDomainSaved;
-
-  /// No description provided for @customDomainCleared.
-  ///
-  /// In en, this message translates to:
-  /// **'Cleared'**
-  String get customDomainCleared;
-
-  /// No description provided for @customDomainEnabled.
-  ///
-  /// In en, this message translates to:
-  /// **'Enabled'**
-  String get customDomainEnabled;
-
-  /// No description provided for @customDomainDisabled.
-  ///
-  /// In en, this message translates to:
-  /// **'Disabled'**
-  String get customDomainDisabled;
-
-  /// No description provided for @confirmDeleteDomainTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Delete domain'**
-  String get confirmDeleteDomainTitle;
-
-  /// No description provided for @confirmDeleteDomainBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Are you sure you want to delete this domain?'**
-  String get confirmDeleteDomainBody;
-
-  /// No description provided for @confirmClearDomainsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Clear domains'**
-  String get confirmClearDomainsTitle;
-
-  /// No description provided for @confirmClearDomainsBody.
-  ///
-  /// In en, this message translates to:
-  /// **'Are you sure you want to clear all custom domains?'**
-  String get confirmClearDomainsBody;
-
-  /// No description provided for @unsavedChangesHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Unsaved changes'**
-  String get unsavedChangesHint;
-
-  /// No description provided for @customDomainDragToReorder.
-  ///
-  /// In en, this message translates to:
-  /// **'Drag to reorder'**
-  String get customDomainDragToReorder;
-
-  /// No description provided for @saveBeforeLeavingTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Unsaved changes'**
-  String get saveBeforeLeavingTitle;
-
-  /// No description provided for @saveBeforeLeavingBody.
-  ///
-  /// In en, this message translates to:
-  /// **'You have unsaved changes. Save before leaving?'**
-  String get saveBeforeLeavingBody;
-
-  /// No description provided for @discardChanges.
-  ///
-  /// In en, this message translates to:
-  /// **'Discard'**
-  String get discardChanges;
-
   /// No description provided for @actionSave.
   ///
   /// In en, this message translates to:
@@ -1441,12 +1243,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Clear'**
   String get actionClear;
-
-  /// No description provided for @actionStop.
-  ///
-  /// In en, this message translates to:
-  /// **'Stop'**
-  String get actionStop;
 
   /// No description provided for @actionExit.
   ///
@@ -1520,6 +1316,42 @@ abstract class AppLocalizations {
   /// **'No local manga image cache yet'**
   String get cacheImageCacheZeroHint;
 
+  /// No description provided for @cacheCleared.
+  ///
+  /// In en, this message translates to:
+  /// **'Cache cleared'**
+  String get cacheCleared;
+
+  /// No description provided for @cacheLoadError.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to calculate cache size'**
+  String get cacheLoadError;
+
+  /// No description provided for @openLinkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open link'**
+  String get openLinkFailed;
+
+  /// No description provided for @confirmDeleteAccountTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete account?'**
+  String get confirmDeleteAccountTitle;
+
+  /// No description provided for @confirmDeleteAccountBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove saved credentials for {name}? Local reading history and favorites for this account will also be cleared.'**
+  String confirmDeleteAccountBody(String name);
+
+  /// No description provided for @albumFallbackTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Album {id}'**
+  String albumFallbackTitle(String id);
+
   /// No description provided for @deviceIdLabel.
   ///
   /// In en, this message translates to:
@@ -1571,7 +1403,7 @@ abstract class AppLocalizations {
   /// No description provided for @faqModesDiffAnswer.
   ///
   /// In en, this message translates to:
-  /// **'Backend mode and Web/PWA support are not included in this version. The current build only supports iOS and Android with direct JM connections.'**
+  /// **'Backend mode and Web/PWA support are not included in this version. The current build uses direct JM connections on iOS and Android (with desktop builds in Alpha).'**
   String get faqModesDiffAnswer;
 
   /// No description provided for @faqNoAccountQuestion.
@@ -1595,7 +1427,7 @@ abstract class AppLocalizations {
   /// No description provided for @faqFavoriteHowAnswer.
   ///
   /// In en, this message translates to:
-  /// **'Favorites are local-first:\n\n• Tapping favorite/unfavorite writes immediately to local storage and updates the UI.\n\n• To sync with JM, go to the Favorites tab and tap the \'Sync\' button in the top right.\n\n• Sync is manual; the app does not refresh automatically in the background.'**
+  /// **'Favorites are local-first:\n\n• Tapping favorite/unfavorite writes immediately to local storage and updates the UI.\n\n• To sync with JM, open the Favorites tab and tap the \'Sync now\' button on the right side of the search bar.\n\n• Sync is manual; the app does not refresh automatically in the background.'**
   String get faqFavoriteHowAnswer;
 
   /// No description provided for @faqFavoriteOrderQuestion.
@@ -1643,7 +1475,7 @@ abstract class AppLocalizations {
   /// No description provided for @faqProxyAnswer.
   ///
   /// In en, this message translates to:
-  /// **'Go to Settings > Advanced > Proxy Settings and enter an HTTP or SOCKS5 proxy, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080.\n\nNote: HTTP proxies must support the CONNECT method to forward HTTPS traffic.'**
+  /// **'Go to Settings > Advanced > Proxy Settings and enter an HTTP proxy, e.g. http://127.0.0.1:7890.\n\nOnly HTTP proxies are supported (SOCKS5 is not supported), and the proxy must support the CONNECT method to forward HTTPS traffic.'**
   String get faqProxyAnswer;
 
   /// No description provided for @faqErrorsQuestion.
@@ -1687,12 +1519,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Still stuck? Go to Settings > Advanced > View Logs for request details.'**
   String get faqLogHint;
-
-  /// No description provided for @sectionContentFilter.
-  ///
-  /// In en, this message translates to:
-  /// **'Content filter'**
-  String get sectionContentFilter;
 }
 
 class _AppLocalizationsDelegate
