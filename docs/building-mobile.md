@@ -66,6 +66,21 @@ flutter build apk --release
 ./scripts/release.sh apk split          # 分别产出 3 个单架构 APK
 ```
 
+### 正式签名与 CI Secrets
+
+本地 `app/android/app/build.gradle.kts` 默认读取 `app/android/key.properties`（参考 `app/android/key.properties.example`）；未配置时回退到 debug 签名。
+
+为保证每次版本发布使用**固定签名**（避免不同机器或不同 CI runner 生成随机 debug 证书导致无法覆盖升级），建议生成正式 keystore 并配置以下 4 个 GitHub Repository Secrets：
+
+| Secret 名称 | 说明 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 正式 `.jks` / `.keystore` 文件的 Base64 编码 |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore 密码（`storePassword`） |
+| `ANDROID_KEY_ALIAS` | 密钥别名（`keyAlias`） |
+| `ANDROID_KEY_PASSWORD` | 密钥密码（`keyPassword`） |
+
+`ci.yml` 与 `release.yml` 会在检测到 `ANDROID_KEYSTORE_BASE64` 时自动还原密钥并参与正式签名，构建结束后自动清理临时密钥文件。
+
 ## iOS
 
 ### 环境要求
