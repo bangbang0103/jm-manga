@@ -58,8 +58,8 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     super.dispose();
   }
 
-  Future<void> _copyAlbumId(BuildContext context, String id) async {
-    await Clipboard.setData(ClipboardData(text: id));
+  Future<void> _copyToClipboard(BuildContext context, String text) async {
+    await Clipboard.setData(ClipboardData(text: text));
     if (context.mounted) {
       TopToast.show(
         context,
@@ -197,7 +197,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () => _copyAlbumId(context, album.albumId),
+                        onTap: () => _copyToClipboard(context, album.albumId),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -252,10 +252,18 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                l10n.authorLabel(album.author),
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                              GestureDetector(
+                                onLongPress: album.author.trim().isEmpty
+                                    ? null
+                                    : () => _copyToClipboard(
+                                        context,
+                                        album.author,
+                                      ),
+                                child: Text(
+                                  l10n.authorLabel(album.author),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                               if (album.likes != null || album.views != null)

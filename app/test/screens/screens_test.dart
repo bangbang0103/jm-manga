@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
@@ -98,6 +99,62 @@ void main() {
       expect(find.text('Chapter 1'), findsNothing);
     });
 
+    testWidgets('AlbumDetailScreen copies author on long press', (
+      WidgetTester tester,
+    ) async {
+      final copied = mockClipboardWrites();
+
+      await tester.pumpWidget(
+        testable(const AlbumDetailScreen(albumId: '12345')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Author: Author'));
+      await tester.pumpAndSettle();
+
+      // 只复制作者名本身，不带「Author:」前缀。
+      expect(copied, ['Author']);
+      expect(find.text('Copied to clipboard'), findsOneWidget);
+
+      // 等 Toast 自动消失，避免测试结束时残留定时器。
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+      expect(find.text('Copied to clipboard'), findsNothing);
+    });
+
+    testWidgets('AlbumDetailScreen ignores long press when author is empty', (
+      WidgetTester tester,
+    ) async {
+      final copied = mockClipboardWrites();
+      final album = AlbumDetail(
+        albumId: '12345',
+        title: 'Album Title 12345',
+        description: 'Description',
+        author: '',
+        tags: const [],
+        episodes: [
+          {'photo_id': 'ep1', 'title': 'Chapter 1', 'index': 1},
+        ],
+        isFavorite: false,
+      );
+
+      await tester.pumpWidget(
+        testable(
+          const AlbumDetailScreen(albumId: '12345'),
+          overrides: [
+            albumDetailProvider.overrideWith((ref, albumId) async => album),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Author: '));
+      await tester.pumpAndSettle();
+
+      expect(copied, isEmpty);
+      expect(find.text('Copied to clipboard'), findsNothing);
+    });
+
     testWidgets('AlbumDetailScreen does not stack app bars during refresh', (
       WidgetTester tester,
     ) async {
@@ -174,4 +231,24 @@ void main() {
       expect(find.byIcon(Icons.add), findsOneWidget);
     });
   });
+}
+
+/// 拦截系统剪贴板写入，返回按顺序记录每次写入文本的列表。
+List<String> mockClipboardWrites() {
+  final writes = <String>[];
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (
+    MethodCall call,
+  ) async {
+    if (call.method == 'Clipboard.setData') {
+      final arguments = call.arguments as Map<Object?, Object?>;
+      writes.add(arguments['text'] as String);
+    }
+    return null;
+  });
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+  });
+  return writes;
 }
