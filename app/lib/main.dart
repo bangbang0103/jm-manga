@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
@@ -11,15 +12,69 @@ import 'router.dart';
 import 'utils/app_logger.dart';
 import 'utils/image_cache_cleanup.dart';
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
   configurePlatformNoProxyHttpOverrides();
-  await globalLogger.init();
 
-  // 冷启动时异步清理过期/超限图片缓存，不阻塞 UI。
-  unawaited(evictImageCacheIfNeeded().catchError((Object _) {}));
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    globalLogger.e(
+      'Unhandled Flutter framework error: ${details.exceptionAsString()}',
+      error: details.exception,
+      stackTrace: details.stack,
+    );
+  };
+
+  PlatformDispatcher.instance.onError = (error, stack) {
+    globalLogger.e(
+      'Unhandled platform error',
+      error: error,
+      stackTrace: stack,
+    );
+    return true;
+  };
+
+  ErrorWidget.builder = (details) {
+    if (kDebugMode) {
+      return ErrorWidget(details.exception);
+    }
+    return const _StartupFallbackErrorWidget();
+  };
+
+  // 不在 runApp 前阻塞等待平台通道（如 path_provider），避免冷启动卡死白屏。
+  unawaited(globalLogger.init());
 
   runApp(const ProviderScope(child: JmApp()));
+
+  // 首帧渲染后再异步清理过期/超限图片缓存，避免冷启动抢占 I/O。
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(evictImageCacheIfNeeded().catchError((Object _) {}));
+  });
+}
+
+class _StartupFallbackErrorWidget extends StatelessWidget {
+  const _StartupFallbackErrorWidget();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ColoredBox(
+      color: isDark ? const Color(0xFF1A1512) : const Color(0xFFFFF8ED),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Something went wrong. Please restart the app.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: isDark ? const Color(0xFFF5E6D3) : const Color(0xFF1A120B),
+              fontSize: 14,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class JmApp extends ConsumerStatefulWidget {

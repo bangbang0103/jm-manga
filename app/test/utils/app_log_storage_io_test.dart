@@ -117,5 +117,31 @@ void main() {
       await storage.flush();
       expect(await logFile.exists(), isFalse);
     });
+
+    test('init 前缓存的日志会在 init 完成后自动落盘', () async {
+      final storage = AppLogStorage();
+      storage.append('early-1\n');
+      storage.append('early-2\n');
+
+      await storage.init();
+      await storage.flush();
+
+      expect(await logFile.readAsString(), 'early-1\nearly-2\n');
+    });
+
+    test('path_provider 抛错时 init 优雅降级不抛异常', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            _pathProviderChannel,
+            (_) async => throw StateError('channel unavailable'),
+          );
+
+      final storage = AppLogStorage();
+      await storage.init();
+      storage.append('buffered\n');
+      await storage.flush();
+
+      expect(await logFile.exists(), isFalse);
+    });
   });
 }

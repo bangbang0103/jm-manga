@@ -19,16 +19,26 @@ class AppLogStorage {
   bool _flushScheduled = false;
 
   Future<void> init() async {
-    final dir = await getApplicationSupportDirectory();
-    _logFile = File('${dir.path}/$_logFileName');
+    try {
+      final dir = await getApplicationSupportDirectory().timeout(
+        const Duration(seconds: 5),
+      );
+      _logFile = File('${dir.path}/$_logFileName');
+      if (_pending.isNotEmpty && !_flushScheduled) {
+        _flushScheduled = true;
+        unawaited(flush());
+      }
+    } catch (_) {
+      // 日志目录初始化失败不应阻断应用启动或后续运行。
+    }
   }
 
   void append(String content) {
-    if (_logFile == null) return;
     if (_pending.length >= _maxPending) {
       _pending.removeAt(0);
     }
     _pending.add(content);
+    if (_logFile == null) return;
     if (_pending.length >= _flushThreshold) {
       if (!_flushScheduled) {
         _flushScheduled = true;
