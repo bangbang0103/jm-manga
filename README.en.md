@@ -1,107 +1,127 @@
-> Language: English | [中文](README.md)
+> Language: **English** | [中文](README.md)
 
-# JM Manga
+<h1>
+  <img src="docs/assets/icon.png" alt="JM Manga icon" width="44" align="center">
+  JM Manga
+</h1>
 
-<img src="docs/assets/icon.png" alt="JM Manga icon" width="120">
+A clean manga reader app for iOS and Android (with Windows / macOS desktop builds in Alpha), built with Flutter and connecting directly to third-party public interfaces.
 
-A simple manga reader app for iOS and Android, with Windows / macOS desktop builds in Alpha. This project is built for personal learning and research purposes only.
+[Features](#features) · [Installation](#installation) · [Development](#development) · [Acknowledgements](#acknowledgements) · [License](#license)
 
+> [!IMPORTANT]
 > **Disclaimer**: This project is for personal learning and research only. It does not store or distribute any copyrighted content. All content displayed inside the app comes from third-party public interfaces, and the copyright belongs to the original authors. Please comply with your local laws and regulations. Commercial or illegal use is strictly prohibited.
+
+---
 
 ## Features
 
-- Browse recommendations, categories, rankings, and search results
-- Read chapters online
-- Local favorites management and manual sync
-- Multi-account switching
-- Reading progress persistence
-- Image cache with LRU eviction and smart cleanup
-- Cache inspection and cleanup UI
-- HTTP proxy support
-- Log level and diagnostics tools
+| Area | Highlights |
+| --- | --- |
+| **Reading Experience** | **Vertical Scroll** and **Tap-to-Turn** modes; **double-tap focal zoom** and **pinch-to-zoom**; automatic per-chapter reading progress persistence |
+| **Browsing & Discovery** | Home recommendations, category filters, daily/weekly/monthly rankings, and keyword search; chapter sorting, read-only comments, and spoiler masks |
+| **Accounts & Library** | Anonymous local usage or multi-account switching (credentials encrypted in platform secure storage); local-first favorites with manual remote sync |
+| **Cache & Network** | Disk LRU cache for covers and pages with smart eviction and one-tap cleanup; HTTP (`CONNECT`) proxy support and automatic domain routing |
+| **UI & Diagnostics** | Light / Dark / System themes, English & Chinese localization, adaptive wide-screen layout, and multi-level log viewer/exporter |
+
+---
 
 ## Installation
 
-Pre-built packages are attached to releases when available:
+Download pre-built packages from the GitHub [Releases](https://github.com/bangbang0103/jm-manga/releases) page (each artifact includes a matching `.sha256` checksum file):
 
-- `jm-manga-apk-v<version>-android-release.apk` for Android
-- `jm-manga-unsigned-ipa-v<version>-ios-release.ipa` for iOS
-- `jm-manga-desktop-v<version>-<platform>-<arch>-release.zip` for Windows / macOS (portable, no installer)
-
-Each package includes a `.sha256` file for integrity verification.
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| **Android** | `jm-manga-apk-v<version>-android-<abi>-release.apk` | Releases provide per-ABI APKs (`arm64-v8a` for most modern phones, `armeabi-v7a` for older devices); universal APKs can be built locally |
+| **iOS** | `jm-manga-unsigned-ipa-v<version>-ios-release.ipa` | **Unsigned IPA** — requires signing before installing on non-jailbroken devices |
+| **Windows / macOS** *(Alpha)* | `jm-manga-desktop-v<version>-<platform>-<arch>-release.zip` | Portable zips built locally (not included in automated Releases yet) |
 
 ### Android
 
-1. Download the APK file.
-2. Transfer it to your device.
-3. Tap the file and allow installation from this source.
+1. Download the `.apk` matching your device architecture (`arm64-v8a` for most modern devices).
+2. Transfer it to your Android device, tap to install, and allow installation from this source.
 
 ### iOS
 
-The iOS package is an **unsigned IPA**. You need to sign it before installing on a non-jailbroken device.
+The iOS artifact is an **unsigned IPA**. You need to sign it before installing on a non-jailbroken device.
 
 #### Option A: Sideloadly (Recommended)
 
-[Sideloadly](https://sideloadly.io/) is the easiest way to install unsigned IPAs without a paid Apple Developer account.
+[Sideloadly](https://sideloadly.io/) is the easiest way to install unsigned IPAs without a paid Apple Developer account:
 
-1. Download the IPA file to your computer.
-2. Install and open Sideloadly.
-3. Connect your iPhone or iPad to the computer.
-4. Drag the IPA into Sideloadly, enter your Apple ID, and start the installation.
-5. On your device, go to **Settings → General → VPN & Device Management** and trust the developer certificate.
+1. Download the `.ipa` file to your computer, then install and open Sideloadly.
+2. Connect your iPhone or iPad to your computer via USB.
+3. Drag the IPA into Sideloadly, enter your Apple ID, and start the installation.
+4. On your device, go to **Settings → General → VPN & Device Management** and trust the developer certificate.
 
+> [!NOTE]
 > Depending on your Apple ID type, you may need to re-sign and reinstall the app periodically. This project does not provide an Apple Developer certificate.
 
-#### Option B: Build and Install from Source
+<details>
+<summary>Option B: Build and Install from Source (requires macOS + Xcode + Flutter)</summary>
 
-If you prefer to build the iOS app yourself, you need macOS with Xcode and Flutter installed.
-
-For iOS Simulator:
+Run on the iOS Simulator:
 
 ```bash
-git clone https://github.com/bangbang0103/jm-manga
-cd app
+git clone https://github.com/bangbang0103/jm-manga.git
+cd jm-manga/app
 flutter pub get
 flutter build ios --simulator
 flutter install
 ```
 
-To install on a physical iOS device, you need a valid signing certificate and provisioning profile. Configure signing in Xcode, then build and install:
+To install on a physical iOS device, configure signing in Xcode and run:
 
 ```bash
 flutter build ios --release
 flutter install
 ```
 
-Alternatively, you can build an unsigned IPA (`flutter build ipa --no-codesign`) and sign it with Sideloadly or other tools you trust.
+You can also build an unsigned IPA with `flutter build ipa --no-codesign` (or run `./scripts/build-flutter.sh ios` from the repository root).
 
-### Windows / macOS (Alpha)
+</details>
 
-The desktop zips are portable — extract and run (Alpha stage; layout and interactions are still being polished):
+<details>
+<summary>Windows / macOS (Alpha local build notes)</summary>
 
-- Windows: extract the zip and run `jm_manga.exe`.
-- macOS: extract the zip to get `JM Manga.app`. The app is ad-hoc signed and not notarized; if Gatekeeper blocks the first launch, right-click the app in Finder and choose **Open**.
+Desktop support is in Alpha and is not yet included in automated GitHub Releases:
+
+- **Windows**: extract the locally built zip and run `jm_manga.exe`.
+- **macOS**: extract the locally built zip to get `JM Manga.app` (ad-hoc signed, not notarized). If Gatekeeper blocks the first launch, right-click the app in Finder and choose **Open**.
+
+</details>
+
+---
 
 ## Development
 
-For local development, build instructions, and contribution guidelines, see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+Common commands (run inside `app/`):
 
-More documents:
+```bash
+flutter pub get
+flutter analyze --fatal-infos
+flutter test
+```
 
-- [Architecture](docs/ARCHITECTURE.md)
-- [Mobile Packaging](docs/building-mobile.md)
+Documentation:
 
-## Standing on the Shoulders of Giants
+- [Development Guide](docs/DEVELOPMENT.md) — local setup, coding conventions, and testing
+- [Architecture](docs/ARCHITECTURE.md) — layering, state management, local storage, and network pipeline
+- [Packaging Guide](docs/building-mobile.md) — per-ABI Android, iOS, and desktop build scripts
+- [Codebase Overview](docs/CODEBASE.md) — directory layout and module index
 
-This project could not exist without the following open-source projects and their maintainers:
+---
 
-- [JMComic-Crawler-Python](https://github.com/hect0x7/JMComic-Crawler-Python) by [hect0x7](https://github.com/hect0x7)
-  - A Python API for JMComic that provides access to JM web and mobile interfaces, including login, search, image decoding, categories, rankings, favorites, and API encryption/decryption. It served as an essential reference for understanding JM's interface design.
+## Acknowledgements
 
-- [JMComic-qt](https://github.com/tonquer/JMComic-qt) by [tonquer](https://github.com/tonquer)
-  - A cross-platform desktop JMComic client built with Qt, implementing most JM features including reading and downloading. It inspired the overall feature set and user experience direction of this mobile app.
+Standing on the shoulders of giants — this project would not exist without the work of the following open-source projects and maintainers:
 
-Thank you to all the contributors of these projects for sharing their work with the community.
+- **[JMComic-Crawler-Python](https://github.com/hect0x7/JMComic-Crawler-Python)** by [hect0x7](https://github.com/hect0x7)
+  - Served as an essential reference for web/mobile API design, encryption/decryption, and image unscrambling.
+- **[JMComic-qt](https://github.com/tonquer/JMComic-qt)** by [tonquer](https://github.com/tonquer)
+  - A cross-platform Qt desktop client that inspired the overall feature set and user experience direction of this app.
+
+Thank you to all contributors for sharing their work with the community.
 
 ## License
 
