@@ -45,6 +45,7 @@ class JmLoginResult {
   final String uid;
   final String username;
   final String session;
+  final String jwtToken;
   final int favorites;
   final int favoritesMax;
 
@@ -52,6 +53,7 @@ class JmLoginResult {
     required this.uid,
     required this.username,
     required this.session,
+    this.jwtToken = '',
     required this.favorites,
     required this.favoritesMax,
   });
@@ -61,6 +63,7 @@ class JmLoginResult {
       uid: (json['uid'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       session: (json['s'] ?? '').toString(),
+      jwtToken: (json['jwttoken'] ?? '').toString(),
       favorites: _asInt(json['album_favorites']),
       favoritesMax: _asInt(json['album_favorites_max']),
     );
@@ -163,12 +166,14 @@ class JmChapter {
   final String albumId;
   final String title;
   final List<String> imageNames;
+  final int? scrambleId;
 
   const JmChapter({
     required this.id,
     required this.albumId,
     required this.title,
     this.imageNames = const [],
+    this.scrambleId,
   });
 
   factory JmChapter.fromJson(Map<String, dynamic> json) {
@@ -185,7 +190,61 @@ class JmChapter {
               ?.map((image) => image.toString())
               .toList() ??
           const [],
+      scrambleId: _asNullableInt(json['scramble_id']),
     );
+  }
+
+  /// 解析 `/comic_read` 新版章节接口响应。
+  ///
+  /// 该接口的 `images` 为 `[{"page": 1, "image": "https://.../media/photos/<id>/<name>?..."}]`
+  /// 对象数组，需按 `page` 排序并提取文件名。
+  factory JmChapter.fromComicReadJson(Map<String, dynamic> json) {
+    final id = json['id'].toString();
+    final seriesId = (json['series_id'] ?? '').toString();
+    final albumId = (seriesId.isEmpty || seriesId == '0') ? id : seriesId;
+    final rawImages = json['images'] as List<dynamic>? ?? const [];
+
+    final entries = <({int page, int index, String name})>[];
+    for (var i = 0; i < rawImages.length; i++) {
+      final item = rawImages[i];
+      if (item is Map) {
+        final imageUrl = (item['image'] ?? '').toString();
+        final name = _extractPhotoFileName(imageUrl, id);
+        if (name.isNotEmpty) {
+          entries.add((page: _asInt(item['page']), index: i, name: name));
+        }
+      } else if (item != null) {
+        final name = _extractPhotoFileName(item.toString(), id);
+        if (name.isNotEmpty) {
+          entries.add((page: i, index: i, name: name));
+        }
+      }
+    }
+
+    entries.sort((a, b) {
+      final pageCmp = a.page.compareTo(b.page);
+      return pageCmp != 0 ? pageCmp : a.index.compareTo(b.index);
+    });
+
+    return JmChapter(
+      id: id,
+      albumId: albumId,
+      title: (json['name'] ?? '').toString(),
+      imageNames: entries.map((e) => e.name).toList(),
+      scrambleId: _asNullableInt(json['scramble_id']),
+    );
+  }
+
+  static String _extractPhotoFileName(String imageUrl, String chapterId) {
+    final trimmed = imageUrl.trim();
+    if (trimmed.isEmpty) return '';
+    final marker = 'media/photos/$chapterId/';
+    final markerIdx = trimmed.indexOf(marker);
+    final rawTail = markerIdx >= 0
+        ? trimmed.substring(markerIdx + marker.length)
+        : (Uri.tryParse(trimmed)?.pathSegments.lastOrNull ?? trimmed);
+    final queryIdx = rawTail.indexOf('?');
+    return (queryIdx >= 0 ? rawTail.substring(0, queryIdx) : rawTail).trim();
   }
 }
 
@@ -271,6 +330,18 @@ int _asInt(dynamic value) {
   if (value is double) return value.toInt();
   if (value is String) return int.tryParse(value) ?? 0;
   return 0;
+}
+
+int? _asNullableInt(dynamic value) {
+  if (value == null) return null;
+  if (value is int) return value;
+  if (value is double) return value.toInt();
+  if (value is String) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return null;
+    return int.tryParse(trimmed);
+  }
+  return null;
 }
 
 bool _asBool(dynamic value) {

@@ -19,17 +19,21 @@ class JmClient {
   static const searchPath = '/search';
   static const albumPath = '/album';
   static const chapterPath = '/chapter';
+  static const comicReadPath = '/comic_read';
   static const chapterViewTemplatePath = '/chapter_view_template';
   static const categoriesFilterPath = '/categories/filter';
   static const loginPath = '/login';
   static const favoritePath = '/favorite';
   static const forumPath = '/forum';
+  static const settingPath = '/setting';
 
   final Dio dio;
   final TimestampProvider timestampProvider;
   final JmDomainUpdater? _domainUpdater;
   final bool _autoUpdateDomains;
   final Map<String, String> _cookies = {};
+  String _jwtToken = '';
+  final Map<String, int> _apiDomainFailCounts = {};
 
   List<String> _apiDomains;
   List<String> _imageDomains;
@@ -243,7 +247,20 @@ class JmClient {
     if (cookie.isNotEmpty) {
       headers['Cookie'] = cookie;
     }
+    if (_jwtToken.isNotEmpty) {
+      headers['authorization'] = 'Bearer $_jwtToken';
+    }
     return headers;
+  }
+
+  String get jwtToken => _jwtToken;
+
+  void setJwtToken(String token) {
+    _jwtToken = token.trim();
+  }
+
+  void clearJwtToken() {
+    _jwtToken = '';
   }
 
   Map<String, String> get cookies => Map.unmodifiable(_cookies);
@@ -346,12 +363,59 @@ class JmClient {
   }
 
   Future<JmChapter> getChapter(String chapterId) async {
-    final data = await _getDecodedJson(chapterPath, {
-      'comicName': '',
-      'skip': '',
-      'id': chapterId,
-    });
-    return JmChapter.fromJson(data);
+    try {
+      final data = await _getDecodedJson(chapterPath, {
+        'comicName': '',
+        'skip': '',
+        'id': chapterId,
+      });
+      final chapter = JmChapter.fromJson(data);
+      if (chapter.imageNames.isNotEmpty) {
+        return chapter;
+      }
+      try {
+        final fallback = await getComicRead(chapterId);
+        return fallback.imageNames.isNotEmpty ? fallback : chapter;
+      } catch (_) {
+        return chapter;
+      }
+    } on JmNotFoundException {
+      rethrow;
+    } on JmApiException {
+      return getComicRead(chapterId);
+    } on DioException {
+      return getComicRead(chapterId);
+    }
+  }
+
+  /// 使用新版 `/comic_read` 接口获取章节图片列表与混淆参数。
+  Future<JmChapter> getComicRead(String chapterId) async {
+    final data = await _getDecodedJson(comicReadPath, {'id': chapterId});
+    return JmChapter.fromComicReadJson(data);
+  }
+
+  /// 请求 `/setting` 并将下发的 `img_host` 收录到图床域名列表首位（自定义域名之后）。
+  Future<Map<String, dynamic>> fetchSetting() async {
+    final data = await _getDecodedJson(settingPath, const {});
+    registerImageDomain(data['img_host']?.toString());
+    return data;
+  }
+
+  /// 将最新图床域名去重并置前加入图片域名列表，保留自定义域名的最高优先级。
+  String? registerImageDomain(String? imgHost) {
+    final raw = imgHost?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final parsed = Uri.tryParse(raw.contains('://') ? raw : 'https://$raw');
+    final host = parsed?.host.trim() ?? '';
+    if (host.isEmpty) return null;
+    _imageDomains = List.unmodifiable(
+      _mergeDomains(
+        _customImageUris.map((u) => u.host),
+        [host, ..._imageDomains],
+      ),
+    );
+    _imageDomainIndex = 0;
+    return host;
   }
 
   Future<JmLoginResult> login(String username, String password) async {
@@ -362,6 +426,9 @@ class JmClient {
     final result = JmLoginResult.fromJson(data);
     if (result.session.isNotEmpty) {
       _cookies['AVS'] = result.session;
+    }
+    if (result.jwtToken.isNotEmpty) {
+      _jwtToken = result.jwtToken;
     }
     return result;
   }
@@ -482,6 +549,9 @@ class JmClient {
     Map<String, Object?>? data,
   }) async {
     await ensureDomainsUpdated();
+    if (_apiDomainFailCounts.isNotEmpty) {
+      _apiDomainIndex = _pickBestApiDomainIndex();
+    }
     var attempts = 0;
     const maxAttempts = 5;
 
@@ -523,15 +593,17 @@ class JmClient {
           throw FormatException('JM API response is missing encrypted data');
         }
         final decoded = JmCrypto.decodeResponseData(encodedData, timestamp);
-        return jsonDecode(decoded) as Map<String, dynamic>;
+        return jsonDecode(_cleanJsonText(decoded)) as Map<String, dynamic>;
       } on DioException catch (e) {
         if (!_shouldRetryRequest(e) || attempts >= maxAttempts) {
           rethrow;
         }
+        final failedHost = _apiDomains[_apiDomainIndex];
+        _recordApiDomainFailure(failedHost);
         _advanceDomainOrReset();
         globalLogger.w(
           'JM request retry $attempts/$maxAttempts: '
-          '${_apiDomains[_apiDomainIndex]} failed '
+          '$failedHost failed '
           '(${e.response?.statusCode ?? e.type})',
         );
       } on FormatException catch (e) {
@@ -544,10 +616,12 @@ class JmClient {
             message: 'JM API returned an invalid response, please retry later',
           );
         }
+        final failedHost = _apiDomains[_apiDomainIndex];
+        _recordApiDomainFailure(failedHost);
         _advanceDomainOrReset();
         globalLogger.w(
           'JM request retry $attempts/$maxAttempts: '
-          '${_apiDomains[_apiDomainIndex]} returned invalid response (${e.message})',
+          '$failedHost returned invalid response (${e.message})',
         );
       }
     }
@@ -570,13 +644,40 @@ class JmClient {
         (e.type == DioExceptionType.unknown && e.error is FormatException);
   }
 
-  void _advanceDomainOrReset() {
-    // 域名列表已按“自定义优先、官方兜底”合并，失败时按顺序切换。
-    if (_canSwitchApiDomain()) {
-      _apiDomainIndex++;
-    } else {
-      _apiDomainIndex = 0;
+  void _recordApiDomainFailure(String host) {
+    _apiDomainFailCounts[host] = (_apiDomainFailCounts[host] ?? 0) + 1;
+  }
+
+  int _pickBestApiDomainIndex({int? excludeIndex}) {
+    var bestIndex = 0;
+    var bestFailures = 1 << 30;
+    for (var i = 0; i < _apiDomains.length; i++) {
+      if (excludeIndex != null && _apiDomains.length > 1 && i == excludeIndex) {
+        continue;
+      }
+      final failures = _apiDomainFailCounts[_apiDomains[i]] ?? 0;
+      if (failures < bestFailures) {
+        bestFailures = failures;
+        bestIndex = i;
+      }
     }
+    return bestIndex;
+  }
+
+  void _advanceDomainOrReset() {
+    if (_apiDomains.length <= 1) {
+      _apiDomainIndex = 0;
+      return;
+    }
+    _apiDomainIndex = _pickBestApiDomainIndex(excludeIndex: _apiDomainIndex);
+  }
+
+  static String _cleanJsonText(String text) {
+    var cleaned = text.trimLeft();
+    while (cleaned.startsWith('\ufeff')) {
+      cleaned = cleaned.substring(1).trimLeft();
+    }
+    return cleaned;
   }
 
   void _captureCookies(Response<dynamic> response) {
@@ -596,7 +697,7 @@ class JmClient {
       return data;
     }
     if (data is String) {
-      return jsonDecode(data) as Map<String, dynamic>;
+      return jsonDecode(_cleanJsonText(data)) as Map<String, dynamic>;
     }
     throw FormatException(
       'Unsupported JM API response type: ${data.runtimeType}',

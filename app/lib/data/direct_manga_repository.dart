@@ -109,7 +109,8 @@ class DirectMangaRepository implements MangaRepository {
           imageNames: chapter.imageNames,
         ),
       );
-      final scrambleId = await client.getScrambleId(photoId);
+      final scrambleId =
+          chapter.scrambleId ?? await client.getScrambleId(photoId);
       return _photoDetailFromChapter(chapter, scrambleId: scrambleId);
     });
   }
@@ -356,6 +357,10 @@ class DirectMangaRepository implements MangaRepository {
     if (cookies.isNotEmpty) {
       client.setCookies(cookies);
     }
+    final jwtToken = await sessionStore.readJwtToken(username!);
+    if (jwtToken != null && jwtToken.isNotEmpty) {
+      client.setJwtToken(jwtToken);
+    }
     _sessionLoaded = true;
   }
 
@@ -384,8 +389,13 @@ class DirectMangaRepository implements MangaRepository {
   }
 
   Future<void> _persistSessionCookies() async {
-    if (!_hasAccount || client.cookies.isEmpty) return;
-    await sessionStore.writeCookies(username!, client.cookies);
+    if (!_hasAccount) return;
+    if (client.cookies.isNotEmpty) {
+      await sessionStore.writeCookies(username!, client.cookies);
+    }
+    if (client.jwtToken.isNotEmpty) {
+      await sessionStore.writeJwtToken(username!, client.jwtToken);
+    }
   }
 
   Future<Map<String, dynamic>> _loginToClient(
@@ -396,6 +406,9 @@ class DirectMangaRepository implements MangaRepository {
     final result = await client.login(username, password);
     if (persist) {
       await sessionStore.writeCookies(username, client.cookies);
+      if (client.jwtToken.isNotEmpty) {
+        await sessionStore.writeJwtToken(username, client.jwtToken);
+      }
       _sessionLoaded = true;
     }
     return {

@@ -53,5 +53,16 @@ void main() {
 
       expect(cookies, isEmpty);
     });
+
+    test('writeJwtToken, readJwtToken, and deleteJwtToken round trip', () async {
+      final store = const JmSessionStore();
+      expect(await store.readJwtToken('alice'), isNull);
+
+      await store.writeJwtToken('alice', 'jwt-123');
+      expect(await store.readJwtToken('alice'), 'jwt-123');
+
+      await store.deleteJwtToken('alice');
+      expect(await store.readJwtToken('alice'), isNull);
+    });
   });
 }

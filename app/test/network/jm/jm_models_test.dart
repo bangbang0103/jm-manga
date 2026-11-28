@@ -41,6 +41,52 @@ void main() {
     });
   });
 
+  group('JmChapter.fromComicReadJson', () {
+    test('parses sorted images, file names, and scramble_id', () {
+      final chapter = JmChapter.fromComicReadJson({
+        'id': 12345,
+        'series_id': '678',
+        'name': 'Chapter 2',
+        'scramble_id': '220980',
+        'images': [
+          {
+            'page': 2,
+            'image':
+                'https://cdn-msp.example.com/media/photos/12345/00002.webp?v=123',
+          },
+          {
+            'page': 1,
+            'image':
+                'https://cdn-msp.example.com/media/photos/12345/00001.webp?v=123',
+          },
+        ],
+      });
+
+      expect(chapter.id, '12345');
+      expect(chapter.albumId, '678');
+      expect(chapter.title, 'Chapter 2');
+      expect(chapter.scrambleId, 220980);
+      expect(chapter.imageNames, ['00001.webp', '00002.webp']);
+    });
+  });
+
+  group('JmLoginResult.fromJson', () {
+    test('parses jwttoken when present', () {
+      final result = JmLoginResult.fromJson({
+        'uid': 42,
+        'username': 'alice',
+        's': 'avs-session',
+        'jwttoken': 'jwt.token.value',
+        'album_favorites': 3,
+        'album_favorites_max': 100,
+      });
+
+      expect(result.uid, '42');
+      expect(result.session, 'avs-session');
+      expect(result.jwtToken, 'jwt.token.value');
+    });
+  });
+
   group('JmComment.fromJson', () {
     Map<String, dynamic> baseJson() => {
           'CID': '11005404',

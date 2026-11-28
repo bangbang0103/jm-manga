@@ -7,6 +7,8 @@ class JmSessionStore {
 
   static String _key(String username) => 'jm_session_cookies_$username';
 
+  static String _jwtKey(String username) => 'jm_session_jwt_$username';
+
   Future<Map<String, String>> readCookies(String username) async {
     final raw = await SecureStorage.read(_key(username));
     if (raw == null || raw.isEmpty) return const {};
@@ -30,5 +32,23 @@ class JmSessionStore {
 
   Future<void> deleteCookies(String username) async {
     await SecureStorage.delete(_key(username));
+  }
+
+  Future<String?> readJwtToken(String username) async {
+    final raw = await SecureStorage.read(_jwtKey(username));
+    if (raw == null || raw.isEmpty) return null;
+    return raw;
+  }
+
+  Future<void> writeJwtToken(String username, String token) async {
+    if (token.isEmpty) {
+      await deleteJwtToken(username);
+      return;
+    }
+    await SecureStorage.write(_jwtKey(username), token);
+  }
+
+  Future<void> deleteJwtToken(String username) async {
+    await SecureStorage.delete(_jwtKey(username));
   }
 }

@@ -4,8 +4,8 @@ class JmConstants {
   static const appTokenSecret = '185Hcomic3PAPP7R';
   static const appTokenSecretForContent = '18comicAPPContent';
   static const appDataSecret = '185Hcomic3PAPP7R';
-  // 2026-09-13 实测 /setting 下发的当前版本；jmcomic v2.7.6 内置为 2.1.6。
-  static const appVersion = '2.1.7';
+  // 2026-11-12 对齐 jmcomic v2.7.12 内置版本。
+  static const appVersion = '2.1.13';
 
   static const scramble220980 = 220980;
   static const scramble268850 = 268850;

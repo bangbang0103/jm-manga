@@ -294,6 +294,96 @@ void main() {
       expect(bodyEntry.message, contains('truncated'));
       expect(bodyEntry.message.length, lessThan(700));
     });
+
+    test('includes Bearer authorization header when jwtToken is set', () {
+      final client = JmClient()..setJwtToken('jwt.abc.def');
+
+      final headers = client.headersFor(JmClient.favoritePath, 1700566805);
+      expect(headers['authorization'], 'Bearer jwt.abc.def');
+
+      client.clearJwtToken();
+      final cleared = client.headersFor(JmClient.favoritePath, 1700566805);
+      expect(cleared.containsKey('authorization'), isFalse);
+    });
+
+    test('strips UTF-8 BOM from JSON envelope response', () async {
+      final adapter = _RawBodyAdapter(
+        '\ufeff${jsonEncode({'code': 200, 'data': _toggleData})}',
+      );
+      final client = JmClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        domains: const JmDomainConfig(apiDomains: ['api.example.test']),
+        timestampProvider: () => 1700566805,
+        autoUpdateDomains: false,
+      );
+
+      final result = await client.toggleFavorite('123');
+      expect(result['status'], 'ok');
+    });
+
+    test('prefers API domain with lowest failure count across requests', () async {
+      final adapter = _ConditionalApiAdapter(
+        failHosts: const {'bad.example.test'},
+        successData: _favoriteData,
+      );
+      final client = JmClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        domains: const JmDomainConfig(
+          apiDomains: ['bad.example.test', 'good.example.test'],
+        ),
+        timestampProvider: () => 1700566805,
+        autoUpdateDomains: false,
+      );
+
+      await client.getFavoritePage();
+      await client.getFavoritePage();
+
+      // 第一次请求: bad -> good (2次); 第二次请求直接选 good (1次)
+      expect(
+        adapter.requests.map((r) => r.uri.host).toList(),
+        ['bad.example.test', 'good.example.test', 'good.example.test'],
+      );
+    });
+
+    test('registerImageDomain prepends host after custom image domains', () {
+      final client = JmClient(
+        domains: const JmDomainConfig(
+          imageDomains: ['old1.example.test', 'old2.example.test'],
+        ),
+        customImageDomains: const ['https://custom.example.test'],
+      );
+
+      final registered = client.registerImageDomain('https://fresh.example.test/');
+      expect(registered, 'fresh.example.test');
+      expect(client.imageDomains, [
+        'custom.example.test',
+        'fresh.example.test',
+        'old1.example.test',
+        'old2.example.test',
+      ]);
+    });
+
+    test('getChapter falls back to /comic_read when /chapter fails', () async {
+      final adapter = _PathRoutingAdapter({
+        JmClient.chapterPath: (502, ''),
+        JmClient.comicReadPath: (
+          200,
+          jsonEncode({'code': 200, 'data': _comicReadData}),
+        ),
+      });
+      final client = JmClient(
+        dio: Dio()..httpClientAdapter = adapter,
+        domains: const JmDomainConfig(apiDomains: ['api.example.test']),
+        timestampProvider: () => 1700566805,
+        autoUpdateDomains: false,
+      );
+
+      final chapter = await client.getChapter('12345');
+      expect(chapter.id, '12345');
+      expect(chapter.title, 'Read Chapter');
+      expect(chapter.scrambleId, 220980);
+      expect(chapter.imageNames, ['00001.webp']);
+    });
   });
 }
 
@@ -308,6 +398,12 @@ const _favoriteData =
     'fFhoVhKsKeOMt+Om45C4MDDr22ySlfhm3war3ImR8Oh2Q=';
 
 const _toggleData = 'BcIZrbr1mbDHRSwqgKuyJIIkcRrCKVpv4Q0kttVjKtY=';
+
+const _comicReadData =
+    'paAWwslGQpejtYhbM3s9k9TdP8EkzbQjaB2/ka3dqrNfNR9wZog7o1r7hCy5PEBb'
+    'AQoruZOdaYC4XNriQYl4cspvwlwVthlqxxGJGbgUXdqE9fYA7pBmJMcNZ5kUrvfg'
+    'SySMbykX+aLcYQcJAb6q5KVo9mZ+7517Qw1jveSyFvRD28RS5q/AzV77Di+sIpEu'
+    'LmrQCBVIR3jPtSoktri/7KFQJmyD5N4XqPcngamrOrEEbpNCYaLNL2N+wmD3419C';
 
 Map<String, List<String>> _setCookie(String value) {
   return {
@@ -467,4 +563,32 @@ class _ClosableAdapter implements HttpClientAdapter {
   void close({bool force = false}) {
     closeCalls += 1;
   }
+}
+
+class _PathRoutingAdapter implements HttpClientAdapter {
+  final Map<String, (int, String)> routes;
+
+  _PathRoutingAdapter(this.routes);
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final route = routes[options.uri.path];
+    if (route == null) {
+      return ResponseBody.fromString('', 404);
+    }
+    return ResponseBody.fromString(
+      route.$2,
+      route.$1,
+      headers: const {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
 }
