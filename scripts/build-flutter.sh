@@ -48,16 +48,10 @@ project_version() {
   tr -d '[:space:]' < "${ROOT_DIR}/VERSION"
 }
 
+# 产物文件名只使用语义化版本号（不含 +build_number），与 VERSION 和 Git tag 保持一致；
+# Android versionCode / iOS CFBundleVersion 仍由 app/pubspec.yaml 中的 +build_number 驱动。
 app_version() {
-  local version pubspec_version build_number
-  version="$(project_version)"
-  pubspec_version="$(awk '/^version:/ {print $2; exit}' "${ROOT_DIR}/app/pubspec.yaml")"
-  if [[ "${pubspec_version}" == *+* ]]; then
-    build_number="${pubspec_version#*+}"
-    printf "%s+%s" "${version}" "${build_number}"
-    return
-  fi
-  printf "%s" "${version}"
+  project_version
 }
 
 detect_host_platform() {
