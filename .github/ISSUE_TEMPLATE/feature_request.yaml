@@ -1,5 +1,5 @@
 name: 功能建议
-description: 为移动 App、可选服务端、构建流程或文档提出改进建议。
+description: 为客户端、构建流程或文档提出改进建议。
 title: "[Feature]: "
 labels:
   - enhancement
@@ -9,14 +9,14 @@ body:
       value: |
         感谢你提出改进建议。
 
-        本项目是一个面向 iOS 与 Android 的个人学习/研究型漫画阅读器，并包含一个可选的自托管加速服务端。请在此范围内提交建议，且不要包含受版权保护的内容、凭证、Cookie、Token 或私有服务 URL。
+        本项目是一个面向 iOS 与 Android（Windows / macOS 桌面端处于 Alpha 阶段）的个人学习/研究型漫画阅读器。请在此范围内提交建议，且不要包含受版权保护的内容、凭证、Cookie、Token 或私有服务 URL。
 
   - type: checkboxes
     id: scope
     attributes:
       label: 范围确认
       options:
-        - label: 本建议面向 iOS/Android 客户端、可选自托管服务端、构建/发布脚本或项目文档。
+        - label: 本建议面向客户端、构建/发布脚本或项目文档。
           required: true
         - label: 本建议不需要把凭证存储在 SecureStorage 之外，也不会暴露敏感本地数据。
           required: true
@@ -49,7 +49,8 @@ body:
       options:
         - Android 客户端
         - iOS 客户端
-        - 可选自托管服务端
+        - macOS 桌面端（Alpha）
+        - Windows 桌面端（Alpha）
         - 构建/发布脚本
         - 文档
         - 不确定
@@ -95,7 +96,7 @@ body:
     attributes:
       label: 技术备注
       description: 如果你了解，可说明受影响的页面、API、设置、存储行为、服务端路由或文档。
-      placeholder: 这可能涉及设置 > 高级、DirectMangaRepository 或服务端图片缓存。
+      placeholder: 这可能涉及设置 > 高级选项、DirectMangaRepository 或本地图片缓存。
     validations:
       required: false
 

@@ -7,13 +7,14 @@ FLUTTER_BIN="${FLUTTER_BIN:-flutter}"
 APP_NAME="${APP_NAME:-jm-manga}"
 MODE="${BUILD_MODE:-release}"
 IOS_EXPORT="${IOS_EXPORT:-unsigned-ipa}"
+ANDROID_ABI="${ANDROID_ABI:-universal}"
 
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/build-flutter.sh <apk|ios|macos|windows|desktop|all>
+Usage: scripts/build-flutter.sh <apk|ios|macos|windows|desktop|all> [abi]
 
 Targets:
   apk|ios   Mobile artifacts (all = apk + ios).
@@ -21,9 +22,18 @@ Targets:
   windows   Windows runner zip. Requires Windows (MSYS2/Git Bash) with VS Build Tools.
   desktop   Desktop artifact for the current host (macos on Darwin, windows on MSYS).
 
+Android ABI options (for apk / all, positional [abi] or --abi <abi> or ANDROID_ABI):
+  universal     Single fat APK with all ABIs (default).
+  arm64         Single APK for arm64-v8a (`--target-platform android-arm64`).
+  armeabi-v7a   Single APK for armeabi-v7a (`--target-platform android-arm`).
+  x86_64        Single APK for x86_64 (`--target-platform android-x64`).
+  split         Separate APKs per ABI (`--split-per-abi`).
+
 Environment:
   APP_NAME=jm-manga                  Artifact name prefix. Default: jm-manga
   BUILD_MODE=release|debug|profile   Flutter build mode. Default: release
+  ANDROID_ABI=universal|arm64|armeabi-v7a|x86_64|split
+                                     Android APK ABI mode. Default: universal
   IOS_EXPORT=unsigned-ipa|unsigned-app
                                       iOS output kind. Default: unsigned-ipa
   CODESIGN_IDENTITY=<identity>        Optional macOS re-sign identity applied after the
@@ -73,6 +83,8 @@ require_flutter() {
     echo "Flutter executable not found: ${FLUTTER_BIN}" >&2
     exit 127
   fi
+  mkdir -p "${OUT_ROOT}"
+  OUT_ROOT="$(cd "${OUT_ROOT}" && pwd)"
 }
 
 flutter_args_for_mode() {
@@ -101,26 +113,87 @@ write_checksum() {
   echo "Checksum ${checksum_file}"
 }
 
+normalize_android_abi() {
+  case "$1" in
+    ""|universal|fat)
+      printf "%s" "universal"
+      ;;
+    arm64|arm64-v8a|android-arm64)
+      printf "%s" "arm64-v8a"
+      ;;
+    armeabi-v7a|armv7|arm32|arm|android-arm)
+      printf "%s" "armeabi-v7a"
+      ;;
+    x86_64|x64|android-x64)
+      printf "%s" "x86_64"
+      ;;
+    split|per-abi|all-abis)
+      printf "%s" "split"
+      ;;
+    *)
+      echo "Unsupported ANDROID_ABI: $1 (expected universal, arm64, armeabi-v7a, x86_64, or split)" >&2
+      exit 2
+      ;;
+  esac
+}
+
 build_apk() {
-  local mode_arg source out_dir out_path version
+  local mode_arg source out_dir out_path version abi target_platform split_abi
   mode_arg="$(flutter_args_for_mode)"
   version="$(app_version)"
   out_dir="${OUT_ROOT}"
-  out_path="${out_dir}/${APP_NAME}-apk-v${version}-android-${MODE}.apk"
-
-  echo "==> Building Flutter APK (${MODE})"
-  (cd "${ROOT_DIR}/app" && "${FLUTTER_BIN}" pub get && "${FLUTTER_BIN}" build apk "${mode_arg}")
-
-  source="${ROOT_DIR}/app/build/app/outputs/flutter-apk/app-${MODE}.apk"
-  if [[ ! -f "${source}" ]]; then
-    echo "Expected APK not found: ${source}" >&2
-    exit 1
-  fi
+  abi="$(normalize_android_abi "${ANDROID_ABI}")"
 
   mkdir -p "${out_dir}"
-  cp -f "${source}" "${out_path}"
-  echo "Built ${out_path}"
-  write_checksum "${out_path}"
+
+  case "${abi}" in
+    universal)
+      out_path="${out_dir}/${APP_NAME}-apk-v${version}-android-${MODE}.apk"
+      echo "==> Building Flutter APK (${MODE}, universal)"
+      (cd "${ROOT_DIR}/app" && "${FLUTTER_BIN}" pub get && "${FLUTTER_BIN}" build apk "${mode_arg}")
+      source="${ROOT_DIR}/app/build/app/outputs/flutter-apk/app-${MODE}.apk"
+      if [[ ! -f "${source}" ]]; then
+        echo "Expected APK not found: ${source}" >&2
+        exit 1
+      fi
+      cp -f "${source}" "${out_path}"
+      echo "Built ${out_path}"
+      write_checksum "${out_path}"
+      ;;
+    split)
+      echo "==> Building Flutter APK (${MODE}, split-per-abi)"
+      (cd "${ROOT_DIR}/app" && "${FLUTTER_BIN}" pub get && "${FLUTTER_BIN}" build apk "${mode_arg}" --split-per-abi)
+      for split_abi in armeabi-v7a arm64-v8a x86_64; do
+        source="${ROOT_DIR}/app/build/app/outputs/flutter-apk/app-${split_abi}-${MODE}.apk"
+        if [[ ! -f "${source}" ]]; then
+          echo "Expected split APK not found: ${source}" >&2
+          exit 1
+        fi
+        out_path="${out_dir}/${APP_NAME}-apk-v${version}-android-${split_abi}-${MODE}.apk"
+        cp -f "${source}" "${out_path}"
+        echo "Built ${out_path}"
+        write_checksum "${out_path}"
+      done
+      ;;
+    *)
+      case "${abi}" in
+        arm64-v8a) target_platform="android-arm64" ;;
+        armeabi-v7a) target_platform="android-arm" ;;
+        x86_64) target_platform="android-x64" ;;
+      esac
+      out_path="${out_dir}/${APP_NAME}-apk-v${version}-android-${abi}-${MODE}.apk"
+      echo "==> Building Flutter APK (${MODE}, ${abi})"
+      (cd "${ROOT_DIR}/app" && "${FLUTTER_BIN}" pub get && "${FLUTTER_BIN}" build apk "${mode_arg}" --target-platform "${target_platform}")
+      source="${ROOT_DIR}/app/build/app/outputs/flutter-apk/app-${MODE}.apk"
+      if [[ ! -f "${source}" ]]; then
+        echo "Expected APK not found: ${source}" >&2
+        exit 1
+      fi
+      cp -f "${source}" "${out_path}"
+      echo "Built ${out_path}"
+      write_checksum "${out_path}"
+      ;;
+  esac
 }
 
 build_ios() {
@@ -182,7 +255,45 @@ build_ios() {
   write_checksum "${app_zip}"
 }
 
-target="${1:-all}"
+target=""
+positional_abi=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --abi)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --abi" >&2
+        exit 2
+      fi
+      ANDROID_ABI="$2"
+      shift 2
+      ;;
+    --abi=*)
+      ANDROID_ABI="${1#*=}"
+      shift
+      ;;
+    *)
+      if [[ -z "${target}" ]]; then
+        target="$1"
+      elif [[ -z "${positional_abi}" ]]; then
+        positional_abi="$1"
+      else
+        echo "Unexpected argument: $1" >&2
+        usage >&2
+        exit 2
+      fi
+      shift
+      ;;
+  esac
+done
+
+target="${target:-all}"
+if [[ -n "${positional_abi}" ]]; then
+  ANDROID_ABI="${positional_abi}"
+fi
 build_config_for_mode() {
   case "${MODE}" in
     release) printf "%s" "Release" ;;
@@ -234,7 +345,8 @@ resign_macos_app() {
   fi
 
   local expanded
-  expanded="$(mktemp -t macos-entitlements)"
+  expanded="$(mktemp "${TMPDIR:-/tmp}/macos-entitlements.XXXXXX")"
+  trap 'rm -f "${expanded:-}"' RETURN
   sed 's/$(AppIdentifierPrefix)/'"${prefix}"'/g' "${entitlements_src}" > "${expanded}"
 
   echo "==> Re-signing with identity: ${identity}"

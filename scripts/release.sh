@@ -5,13 +5,14 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION_FILE="${ROOT_DIR}/VERSION"
 OUT_ROOT="${OUT_ROOT:-${ROOT_DIR}/build}"
 APP_NAME="${APP_NAME:-jm-manga}"
+ANDROID_ABI="${ANDROID_ABI:-universal}"
 
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/release.sh [all|mobile|apk|ios|desktop|macos|windows]
+Usage: scripts/release.sh [all|mobile|apk|ios|desktop|macos|windows] [abi]
 
 Build release artifacts for the current VERSION.
 
@@ -24,15 +25,48 @@ Targets:
   macos    Build macOS .app zip only. Requires macOS.
   windows  Build Windows runner zip only. Requires Windows.
 
+Android ABI options (for apk / mobile / all, positional [abi] or --abi <abi> or ANDROID_ABI):
+  universal     Single fat APK with all ABIs (default).
+  arm64         Single APK for arm64-v8a.
+  armeabi-v7a   Single APK for armeabi-v7a.
+  x86_64        Single APK for x86_64.
+  split         Separate APKs per ABI (`--split-per-abi`).
+
 Environment:
   APP_NAME=jm-manga                  Mobile artifact prefix. Default: jm-manga
   BUILD_MODE=release|debug|profile   Flutter build mode. Default: release
+  ANDROID_ABI=universal|arm64|armeabi-v7a|x86_64|split
+                                     Android APK ABI mode. Default: universal
   IOS_EXPORT=unsigned-ipa|unsigned-app  iOS output kind. Default: unsigned-ipa
   OUT_ROOT=/path/to/output           Output root. Default: build
   FLUTTER_BIN=/path/to/flutter       Flutter executable. Default: flutter
 
 Outputs are written to the repository-level build/ directory.
 EOF
+}
+
+normalize_android_abi() {
+  case "$1" in
+    ""|universal|fat)
+      printf "%s" "universal"
+      ;;
+    arm64|arm64-v8a|android-arm64)
+      printf "%s" "arm64-v8a"
+      ;;
+    armeabi-v7a|armv7|arm32|arm|android-arm)
+      printf "%s" "armeabi-v7a"
+      ;;
+    x86_64|x64|android-x64)
+      printf "%s" "x86_64"
+      ;;
+    split|per-abi|all-abis)
+      printf "%s" "split"
+      ;;
+    *)
+      echo "Unsupported ANDROID_ABI: $1 (expected universal, arm64, armeabi-v7a, x86_64, or split)" >&2
+      exit 2
+      ;;
+  esac
 }
 
 if [[ ! -f "${VERSION_FILE}" ]]; then
@@ -42,12 +76,49 @@ fi
 
 version="$(tr -d '[:space:]' < "${VERSION_FILE}")"
 
-target="${1:-all}"
+target=""
+positional_abi=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --abi)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --abi" >&2
+        exit 2
+      fi
+      ANDROID_ABI="$2"
+      shift 2
+      ;;
+    --abi=*)
+      ANDROID_ABI="${1#*=}"
+      shift
+      ;;
+    *)
+      if [[ -z "${target}" ]]; then
+        target="$1"
+      elif [[ -z "${positional_abi}" ]]; then
+        positional_abi="$1"
+      else
+        echo "Unexpected argument: $1" >&2
+        usage >&2
+        exit 2
+      fi
+      shift
+      ;;
+  esac
+done
+
+target="${target:-all}"
+if [[ -n "${positional_abi}" ]]; then
+  ANDROID_ABI="${positional_abi}"
+fi
+ANDROID_ABI="$(normalize_android_abi "${ANDROID_ABI}")"
+export ANDROID_ABI
+
 case "${target}" in
-  -h|--help)
-    usage
-    exit 0
-    ;;
   all|mobile|apk|ios|desktop|macos|windows)
     ;;
   *)
@@ -55,6 +126,10 @@ case "${target}" in
     exit 2
     ;;
 esac
+
+mkdir -p "${OUT_ROOT}"
+OUT_ROOT="$(cd "${OUT_ROOT}" && pwd)"
+export OUT_ROOT
 
 if ! git -C "${ROOT_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   echo "Not a git repository: ${ROOT_DIR}" >&2
@@ -83,13 +158,40 @@ run_flutter() {
 }
 
 # Clean current-version artifacts so stale files are not left behind.
+add_apk_clean_patterns() {
+  local mode_name split_abi
+  case "${ANDROID_ABI}" in
+    universal)
+      for mode_name in release debug profile; do
+        patterns+=(
+          "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${mode_name}.apk"
+          "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${mode_name}.apk.sha256"
+        )
+      done
+      ;;
+    split)
+      for split_abi in armeabi-v7a arm64-v8a x86_64; do
+        patterns+=(
+          "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${split_abi}-*.apk"
+          "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${split_abi}-*.apk.sha256"
+        )
+      done
+      ;;
+    *)
+      patterns+=(
+        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${ANDROID_ABI}-*.apk"
+        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-${ANDROID_ABI}-*.apk.sha256"
+      )
+      ;;
+  esac
+}
+
 clean_current_artifacts() {
   local patterns=()
   case "${target}" in
     all|mobile)
+      add_apk_clean_patterns
       patterns+=(
-        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-*.apk"
-        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-*.apk.sha256"
         "${OUT_ROOT}/${APP_NAME}-unsigned-ipa-v${version}-ios-*.ipa"
         "${OUT_ROOT}/${APP_NAME}-unsigned-ipa-v${version}-ios-*.ipa.sha256"
         "${OUT_ROOT}/${APP_NAME}-unsigned-app-v${version}-ios-*.zip"
@@ -97,10 +199,7 @@ clean_current_artifacts() {
       )
       ;;
     apk)
-      patterns+=(
-        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-*.apk"
-        "${OUT_ROOT}/${APP_NAME}-apk-v${version}-android-*.apk.sha256"
-      )
+      add_apk_clean_patterns
       ;;
     ios)
       patterns+=(
@@ -110,10 +209,28 @@ clean_current_artifacts() {
         "${OUT_ROOT}/${APP_NAME}-unsigned-app-v${version}-ios-*.zip.sha256"
       )
       ;;
-    desktop|macos|windows)
+    desktop)
+      local host_os
+      case "$(uname -s)" in
+        Darwin) host_os="macos" ;;
+        MINGW*|MSYS*|CYGWIN*) host_os="windows" ;;
+        *) host_os="$(uname -s | tr '[:upper:]' '[:lower:]')" ;;
+      esac
       patterns+=(
-        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-*.zip"
-        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-*.zip.sha256"
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-${host_os}-*.zip"
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-${host_os}-*.zip.sha256"
+      )
+      ;;
+    macos)
+      patterns+=(
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-macos-*.zip"
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-macos-*.zip.sha256"
+      )
+      ;;
+    windows)
+      patterns+=(
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-windows-*.zip"
+        "${OUT_ROOT}/${APP_NAME}-desktop-v${version}-windows-*.zip.sha256"
       )
       ;;
   esac

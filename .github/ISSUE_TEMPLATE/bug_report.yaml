@@ -1,5 +1,5 @@
 name: 问题反馈
-description: 反馈移动 App 或可选服务端中可复现的问题。
+description: 反馈移动或桌面客户端中可复现的问题。
 title: "[Bug]: "
 labels:
   - bug
@@ -16,7 +16,7 @@ body:
     attributes:
       label: 范围确认
       options:
-        - label: 我要反馈的是 iOS/Android App 或可选自托管服务端的问题。
+        - label: 我要反馈的是 iOS / Android 或 Windows / macOS（Alpha）客户端的问题。
           required: true
         - label: 我已从本报告中移除敏感账号凭证、会话 Cookie、Token 和本地文件。
           required: true
@@ -40,7 +40,8 @@ body:
       options:
         - Android 客户端
         - iOS 客户端
-        - 可选自托管服务端
+        - macOS 桌面端（Alpha）
+        - Windows 桌面端（Alpha）
         - 构建/发布脚本
         - 文档
         - 不确定
@@ -64,7 +65,8 @@ body:
         - Android
         - iOS
         - Android 和 iOS 都有
-        - 仅服务端
+        - macOS（Alpha）
+        - Windows（Alpha）
         - 不确定
     validations:
       required: true
@@ -83,9 +85,7 @@ body:
       label: 连接方式
       options:
         - 直连上游数据源
-        - 自定义 API/图片域名
-        - 可选自托管服务端
-        - 已启用 HTTP/SOCKS5 代理
+        - 已启用 HTTP 代理
         - 不确定
     validations:
       required: true
@@ -145,6 +145,6 @@ body:
     id: notes
     attributes:
       label: 补充说明
-      description: 如有近期改动、代理/域名设置、服务端部署细节或相关 issue，可在此补充。
+      description: 如有近期改动、代理设置或相关 issue，可在此补充。
     validations:
       required: false
