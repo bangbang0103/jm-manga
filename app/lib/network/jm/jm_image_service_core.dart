@@ -28,6 +28,9 @@ class JmImageService {
   final JmImageSemaphore _semaphore;
   final _pending = <String, Future<Uint8List>>{};
 
+  static const int priorityHigh = 10;
+  static const int priorityLow = 0;
+
   static const _preferredTtl = Duration(minutes: 10);
   static const _backoffDuration = Duration(minutes: 5);
   static const _maxBackoffFailures = 2;
@@ -128,29 +131,67 @@ class JmImageService {
     return JmImageService._owned(dio: imageDio, client: client);
   }
 
-  Future<Uint8List> loadDecodedBytes(String url) async {
+  int cancelPendingPreloads() {
+    return _semaphore.cancelPendingPreloads(onCancel: _pending.remove);
+  }
+
+  Future<Uint8List> loadDecodedBytes(
+    String url, {
+    int priority = priorityHigh,
+    bool cancellable = false,
+  }) async {
     final pendingKey = cache.pendingKeyFor(url);
     final existing = _pending[pendingKey];
-    if (existing != null) return existing;
+    if (existing != null) {
+      _semaphore.promote(
+        pendingKey,
+        priority: priority,
+        cancellable: cancellable,
+      );
+      return existing;
+    }
 
     final cached = await cache.read(url);
     if (cached != null) return cached;
 
     final inFlight = _pending[pendingKey];
-    if (inFlight != null) return inFlight;
+    if (inFlight != null) {
+      _semaphore.promote(
+        pendingKey,
+        priority: priority,
+        cancellable: cancellable,
+      );
+      return inFlight;
+    }
 
-    final future = _fetchAndDecode(url);
+    final future = _fetchAndDecode(
+      url,
+      pendingKey: pendingKey,
+      priority: priority,
+      cancellable: cancellable,
+    );
     _pending[pendingKey] = future;
     try {
       return await future;
     } finally {
-      unawaited(_pending.remove(pendingKey));
+      if (identical(_pending[pendingKey], future)) {
+        unawaited(_pending.remove(pendingKey));
+      }
     }
   }
 
-  Future<Uint8List> _fetchAndDecode(String url) async {
+  Future<Uint8List> _fetchAndDecode(
+    String url, {
+    required String pendingKey,
+    required int priority,
+    required bool cancellable,
+  }) async {
     final Uint8List decoded;
-    await _semaphore.acquire();
+    await _semaphore.acquire(
+      priority: priority,
+      cancellable: cancellable,
+      key: pendingKey,
+    );
     try {
       final metadata = JmImageMetadata.fromUrl(url);
       final rawBytes = await _fetchImageBytes(metadata.requestUri);

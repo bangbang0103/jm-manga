@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
@@ -311,31 +312,104 @@ class JmClient {
   }
 
   Future<JmChapter> getChapter(String chapterId) async {
-    try {
-      final data = await _getDecodedJson(chapterPath, {
-        'comicName': '',
-        'skip': '',
-        'id': chapterId,
-      });
-      final chapter = JmChapter.fromJson(data);
-      if (chapter.imageNames.isNotEmpty) {
-        return chapter;
-      }
+    await ensureDomainsUpdated();
+    final emptyHosts = <String>{};
+    final totalDomains = math.max(1, _apiDomains.length);
+
+    while (emptyHosts.length < totalDomains) {
       try {
-        final fallback = await getComicRead(chapterId);
-        return fallback.imageNames.isNotEmpty ? fallback : chapter;
-      } catch (_) {
-        return chapter;
+        final res = await _getDecodedJsonWithHost(
+          chapterPath,
+          {'comicName': '', 'skip': '', 'id': chapterId},
+          excludeHosts: emptyHosts,
+        );
+        final chapter = JmChapter.fromJson(res.data);
+        if (chapter.imageNames.isNotEmpty) {
+          return chapter;
+        }
+
+        globalLogger.w(
+          'JM chapter $chapterId returned empty images on ${res.host}, '
+          'trying /comic_read and fallback domains',
+        );
+
+        try {
+          final fallbackRes = await _getDecodedJsonWithHost(
+            comicReadPath,
+            {'id': chapterId},
+            excludeHosts: emptyHosts,
+          );
+          final fallback = JmChapter.fromComicReadJson(fallbackRes.data);
+          if (fallback.imageNames.isNotEmpty) {
+            return fallback;
+          }
+          globalLogger.w(
+            'JM comic_read $chapterId returned empty images on ${fallbackRes.host}',
+          );
+          emptyHosts.add(fallbackRes.host);
+          _recordApiDomainFailure(fallbackRes.host);
+        } on JmNotFoundException {
+          rethrow;
+        } on JmApiException catch (e) {
+          if (e.isLoginRequired) rethrow;
+          globalLogger.w(
+            'JM comic_read $chapterId fallback failed (${e.code}): ${e.message}',
+          );
+        } on DioException catch (e) {
+          if (e.response?.statusCode == 401) rethrow;
+          globalLogger.w(
+            'JM comic_read $chapterId fallback failed '
+            '(${e.response?.statusCode ?? e.type})',
+          );
+        }
+
+        emptyHosts.add(res.host);
+        _recordApiDomainFailure(res.host);
+      } on JmNotFoundException {
+        rethrow;
+      } on JmApiException catch (e) {
+        if (e.isLoginRequired) rethrow;
+        final fallbackRes = await _getDecodedJsonWithHost(
+          comicReadPath,
+          {'id': chapterId},
+          excludeHosts: emptyHosts,
+        );
+        final fallback = JmChapter.fromComicReadJson(fallbackRes.data);
+        if (fallback.imageNames.isNotEmpty) {
+          return fallback;
+        }
+        globalLogger.w(
+          'JM comic_read $chapterId returned empty images on ${fallbackRes.host}',
+        );
+        emptyHosts.add(fallbackRes.host);
+        _recordApiDomainFailure(fallbackRes.host);
+      } on DioException catch (e) {
+        if (e.response?.statusCode == 401) rethrow;
+        final fallbackRes = await _getDecodedJsonWithHost(
+          comicReadPath,
+          {'id': chapterId},
+          excludeHosts: emptyHosts,
+        );
+        final fallback = JmChapter.fromComicReadJson(fallbackRes.data);
+        if (fallback.imageNames.isNotEmpty) {
+          return fallback;
+        }
+        globalLogger.w(
+          'JM comic_read $chapterId returned empty images on ${fallbackRes.host}',
+        );
+        emptyHosts.add(fallbackRes.host);
+        _recordApiDomainFailure(fallbackRes.host);
       }
-    } on JmNotFoundException {
-      rethrow;
-    } on JmApiException catch (e) {
-      if (e.isLoginRequired) rethrow;
-      return getComicRead(chapterId);
-    } on DioException catch (e) {
-      if (e.response?.statusCode == 401) rethrow;
-      return getComicRead(chapterId);
     }
+
+    globalLogger.e(
+      'JM chapter $chapterId returned empty images on all domains: '
+      '${emptyHosts.join(", ")}',
+    );
+    throw const JmApiException(
+      code: 502,
+      message: 'JM chapter returned empty image list',
+    );
   }
 
   /// 使用新版 `/comic_read` 接口获取章节图片列表与混淆参数。
@@ -478,6 +552,19 @@ class JmClient {
     );
   }
 
+  Future<({Map<String, dynamic> data, String host})> _getDecodedJsonWithHost(
+    String path,
+    Map<String, Object?> queryParameters, {
+    Set<String> excludeHosts = const {},
+  }) {
+    return _requestDecodedJsonWithHost(
+      path,
+      method: 'GET',
+      queryParameters: queryParameters,
+      excludeHosts: excludeHosts,
+    );
+  }
+
   Future<Map<String, dynamic>> _postDecodedJson(
     String path,
     Map<String, Object?> data,
@@ -491,10 +578,29 @@ class JmClient {
     Map<String, Object?> queryParameters = const {},
     Map<String, Object?>? data,
   }) async {
+    final result = await _requestDecodedJsonWithHost(
+      path,
+      method: method,
+      queryParameters: queryParameters,
+      data: data,
+    );
+    return result.data;
+  }
+
+  Future<({Map<String, dynamic> data, String host})>
+  _requestDecodedJsonWithHost(
+    String path, {
+    required String method,
+    Map<String, Object?> queryParameters = const {},
+    Map<String, Object?>? data,
+    Set<String> excludeHosts = const {},
+  }) async {
     await ensureDomainsUpdated();
     final isNonIdempotent = method == 'POST' && path == favoritePath;
-    const maxAttempts = 5;
-    final triedHosts = <String>{};
+    final maxAttempts = excludeHosts.isEmpty
+        ? 5
+        : math.min(5, math.max(1, _apiDomains.length - excludeHosts.length));
+    final triedHosts = <String>{...excludeHosts};
 
     for (var attempt = 1; attempt <= maxAttempts; attempt++) {
       final host = _pickBestApiDomain(exclude: triedHosts);
@@ -542,7 +648,7 @@ class JmClient {
         if (parsed is! Map) {
           throw const FormatException('JM API decrypted payload is not a JSON object');
         }
-        return parsed.cast<String, dynamic>();
+        return (data: parsed.cast<String, dynamic>(), host: host);
       } on DioException catch (e) {
         final allowRetry =
             _shouldRetryRequest(e) &&
@@ -578,7 +684,7 @@ class JmClient {
       }
     }
 
-    throw const JmApiException(
+    throw JmApiException(
       code: 502,
       message: 'JM API request failed after $maxAttempts attempts',
     );

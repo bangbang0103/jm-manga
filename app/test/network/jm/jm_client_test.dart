@@ -383,6 +383,82 @@ void main() {
       expect(chapter.scrambleId, 220980);
       expect(chapter.imageNames, ['00001.webp']);
     });
+
+    test(
+      'getChapter fails over to another API domain when a node returns empty images',
+      () async {
+        final adapter = _HostPathRoutingAdapter({
+          ('empty.example.test', JmClient.chapterPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+          ('empty.example.test', JmClient.comicReadPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+          ('healthy.example.test', JmClient.chapterPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _healthyChapterData}),
+          ),
+        });
+        final client = JmClient(
+          dio: Dio()..httpClientAdapter = adapter,
+          domains: const JmDomainConfig(
+            apiDomains: ['empty.example.test', 'healthy.example.test'],
+          ),
+          timestampProvider: () => 1700566805,
+          autoUpdateDomains: false,
+        );
+
+        final chapter = await client.getChapter('12345');
+        expect(chapter.id, '12345');
+        expect(chapter.title, 'Healthy Chapter');
+        expect(chapter.imageNames, ['00001.webp', '00002.webp']);
+        expect(client.domains.apiDomains, ['healthy.example.test']);
+        expect(adapter.requests.map((r) => '${r.uri.host}${r.uri.path}'), [
+          'empty.example.test/chapter',
+          'empty.example.test/comic_read',
+          'healthy.example.test/chapter',
+        ]);
+      },
+    );
+
+    test(
+      'getChapter throws JmApiException when all domains return empty images',
+      () async {
+        final adapter = _HostPathRoutingAdapter({
+          ('empty1.example.test', JmClient.chapterPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+          ('empty1.example.test', JmClient.comicReadPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+          ('empty2.example.test', JmClient.chapterPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+          ('empty2.example.test', JmClient.comicReadPath): (
+            200,
+            jsonEncode({'code': 200, 'data': _emptyChapterData}),
+          ),
+        });
+        final client = JmClient(
+          dio: Dio()..httpClientAdapter = adapter,
+          domains: const JmDomainConfig(
+            apiDomains: ['empty1.example.test', 'empty2.example.test'],
+          ),
+          timestampProvider: () => 1700566805,
+          autoUpdateDomains: false,
+        );
+
+        await expectLater(
+          client.getChapter('12345'),
+          throwsA(isA<JmApiException>()),
+        );
+      },
+    );
   });
 }
 
@@ -403,6 +479,14 @@ const _comicReadData =
     'AQoruZOdaYC4XNriQYl4cspvwlwVthlqxxGJGbgUXdqE9fYA7pBmJMcNZ5kUrvfg'
     'SySMbykX+aLcYQcJAb6q5KVo9mZ+7517Qw1jveSyFvRD28RS5q/AzV77Di+sIpEu'
     'LmrQCBVIR3jPtSoktri/7KFQJmyD5N4XqPcngamrOrEEbpNCYaLNL2N+wmD3419C';
+
+const _emptyChapterData =
+    'QSZ20kw5n4nhLQJdfT4hxr2CR8R2LpxIknuiBJVwgJRop8E//qqQ5xdft2kdyoeU'
+    'ZUN7N+QTuwwN77uuxT52cfKttgGL10GtSL7ijIwuDdk=';
+
+const _healthyChapterData =
+    'QSZ20kw5n4nhLQJdfT4hxr2CR8R2LpxIknuiBJVwgJTkWPNuqevKyPiYhl/nVWFM'
+    'lpxjrFIjj5mbYtEBMOJQxE+XNrY15e9S7/Wy7Bqm+Ik5NAD1X7tKu8GTJlYKuJvc';
 
 Map<String, List<String>> _setCookie(String value) {
   return {
@@ -576,6 +660,36 @@ class _PathRoutingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final route = routes[options.uri.path];
+    if (route == null) {
+      return ResponseBody.fromString('', 404);
+    }
+    return ResponseBody.fromString(
+      route.$2,
+      route.$1,
+      headers: const {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+class _HostPathRoutingAdapter implements HttpClientAdapter {
+  final Map<(String, String), (int, String)> routes;
+  final List<RequestOptions> requests = [];
+
+  _HostPathRoutingAdapter(this.routes);
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    final route = routes[(options.uri.host, options.uri.path)];
     if (route == null) {
       return ResponseBody.fromString('', 404);
     }

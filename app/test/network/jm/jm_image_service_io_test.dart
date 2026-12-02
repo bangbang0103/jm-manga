@@ -463,6 +463,77 @@ void main() {
       expect(bytes, equals(Uint8List.fromList([1])));
     });
   });
+
+  group('JmImageSemaphore priority & cancellation', () {
+    test('wakes higher priority waiters before lower priority ones', () async {
+      final sem = JmImageSemaphore(1);
+      await sem.acquire();
+
+      final order = <String>[];
+      final low1 = sem.acquire(priority: 0, cancellable: true, key: 'low1').then((_) {
+        order.add('low1');
+      });
+      final low2 = sem.acquire(priority: 0, cancellable: true, key: 'low2').then((_) {
+        order.add('low2');
+      });
+      final high = sem.acquire(priority: 10, cancellable: false, key: 'high').then((_) {
+        order.add('high');
+      });
+
+      sem.release();
+      await high;
+      sem.release();
+      await low1;
+      sem.release();
+      await low2;
+      sem.release();
+
+      expect(order, ['high', 'low1', 'low2']);
+    });
+
+    test('promote elevates priority and prevents preload cancellation', () async {
+      final sem = JmImageSemaphore(1);
+      await sem.acquire();
+
+      final order = <String>[];
+      final preload1 = sem
+          .acquire(priority: 0, cancellable: true, key: 'k1')
+          .then((_) => order.add('k1'))
+          .catchError((Object e) => order.add('cancel:$e'));
+      final preload2 = sem
+          .acquire(priority: 0, cancellable: true, key: 'k2')
+          .then((_) => order.add('k2'));
+
+      sem.promote('k2', priority: 10, cancellable: false);
+      final cancelled = sem.cancelPendingPreloads();
+      expect(cancelled, 1);
+
+      sem.release();
+      await Future.wait([preload1, preload2]);
+      sem.release();
+
+      expect(order, ['cancel:JmImagePreloadCancelledException', 'k2']);
+    });
+
+    test('JmDecodedImageProvider equality ignores priority and cancellable', () {
+      final service = JmImageService(dio: Dio(), cache: _MemoryImageCache());
+      final visible = JmDecodedImageProvider(
+        url: 'https://cdn.test/media/photos/1/00001.jpg',
+        service: service,
+        priority: JmImageService.priorityHigh,
+        cancellable: false,
+      );
+      final preload = JmDecodedImageProvider(
+        url: 'https://cdn.test/media/photos/1/00001.jpg',
+        service: service,
+        priority: JmImageService.priorityLow,
+        cancellable: true,
+      );
+
+      expect(visible, equals(preload));
+      expect(visible.hashCode, equals(preload.hashCode));
+    });
+  });
 }
 
 File _legacyDecodedImageFile(String tempPath, String key) {

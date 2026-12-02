@@ -285,6 +285,38 @@ void main() {
         expect(cached.imageUrls.single, isNot(contains('scramble_id=')));
       },
     );
+
+    test(
+      'refreshPhotoDetail does not overwrite cached manifest when chapter has empty images',
+      () async {
+        final localStore = _createLocalStore();
+        await localStore.saveChapterManifest(
+          ChapterManifest(
+            photoId: '10',
+            albumId: 'album-10',
+            title: 'Cached Chapter',
+            imageNames: const ['00001.webp', '00002.webp'],
+          ),
+        );
+
+        final repo = DirectMangaRepository(
+          client: FakeJmClient(returnEmptyChapter: true),
+          ownerKey: 'device:test',
+          localStore: localStore,
+          sessionStore: MemorySessionStore(),
+        );
+
+        await expectLater(
+          repo.refreshPhotoDetail('10'),
+          throwsA(isA<JmApiException>()),
+        );
+
+        final cached = await repo.getCachedPhotoDetail('10');
+        expect(cached, isNotNull);
+        expect(cached!.pageCount, 2);
+        expect(cached.imageUrls.length, 2);
+      },
+    );
   });
 }
 
@@ -294,10 +326,12 @@ class FakeJmClient extends JmClient {
   final Set<String> toggledIds = {};
   final Set<String> failingToggleIds;
   final bool failFavoritePage;
+  final bool returnEmptyChapter;
 
   FakeJmClient({
     this.failingToggleIds = const {},
     this.failFavoritePage = false,
+    this.returnEmptyChapter = false,
   });
 
   @override
@@ -352,7 +386,7 @@ class FakeJmClient extends JmClient {
       id: chapterId,
       albumId: 'album-$chapterId',
       title: 'Chapter $chapterId',
-      imageNames: const ['00001.webp'],
+      imageNames: returnEmptyChapter ? const [] : const ['00001.webp'],
     );
   }
 

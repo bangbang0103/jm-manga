@@ -122,6 +122,12 @@ class DirectMangaRepository implements MangaRepository {
   Future<PhotoDetail> refreshPhotoDetail(String photoId) async {
     return _withSession(() async {
       final chapter = await client.getChapter(photoId);
+      if (chapter.imageNames.isEmpty) {
+        throw const JmApiException(
+          code: 502,
+          message: 'JM chapter returned empty image list',
+        );
+      }
       await localStore.saveChapterManifest(
         ChapterManifest(
           photoId: chapter.id,
@@ -174,6 +180,15 @@ class DirectMangaRepository implements MangaRepository {
   @override
   ImageProvider imageProvider(String url) {
     return JmDecodedImageProvider(url: url, service: imageService);
+  }
+
+  ImageProvider preloadImageProvider(String url) {
+    return JmDecodedImageProvider(
+      url: url,
+      service: imageService,
+      priority: JmImageService.priorityLow,
+      cancellable: true,
+    );
   }
 
   @override

@@ -133,7 +133,10 @@ final photoDetailProvider = StreamProvider.autoDispose
         if (cached != null) {
           yield cached;
           try {
-            yield await repo.refreshPhotoDetail(photoId);
+            final refreshed = await repo.refreshPhotoDetail(photoId);
+            if (refreshed.imageUrls.isNotEmpty) {
+              yield refreshed;
+            }
           } catch (_) {
             // 已经有本地 manifest 时，后台刷新失败不应该打断阅读。
           }
