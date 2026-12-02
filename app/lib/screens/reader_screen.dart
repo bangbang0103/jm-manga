@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -19,6 +20,7 @@ import '../providers/repository_provider.dart';
 import '../utils/error_mapper.dart';
 import '../utils/image_download.dart';
 import '../utils/reader_progress.dart';
+import '../utils/top_toast.dart';
 import 'reader/paged_reader_view.dart';
 import 'reader/reader_page_image.dart';
 import 'reader/reader_toolbar.dart';
@@ -43,29 +45,44 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   int _currentIndex = 0;
   bool _hasFinished = false;
   bool _dirtyProgress = false;
+  static const ValueKey<String> _scrollCenterKey = ValueKey<String>(
+    'reader_scroll_center',
+  );
+
   Timer? _syncTimer;
+  Timer? _preloadTimer;
   Future<void>? _pendingSync;
-  final List<GlobalKey> _imageKeys = [];
-  final ScrollController _scrollController = ScrollController();
+  ScrollController _scrollController = ScrollController();
+  final List<ScrollController> _retiredScrollControllers = [];
   final TransformationController _scrollZoomController =
       TransformationController();
   final ValueNotifier<int> _visibilityTick = ValueNotifier<int>(0);
+  final ValueNotifier<double> _nextChapterPullProgress = ValueNotifier<double>(
+    0,
+  );
   bool _isScrollZoomed = false;
   int _lastPreloadedIndex = -1;
   int _lastPreloadedTargetWidth = 0;
   bool _visibilityCheckScheduled = false;
   String? _pageStatePhotoId;
+  int _pageStatePageCount = 0;
   String? _resumeAppliedForPhotoId;
-  int _resumeAttempts = 0;
-  bool _resumeJumpActive = false;
-  static const double _fallbackAspectRatio = 0.7;
-  double _fallbackItemExtent = 400;
-  List<double> _estimatedItemExtents = const [];
+  int _scrollAnchorIndex = 0;
+  int _scrollJumpGeneration = 0;
+  bool _openingChapter = false;
+  double _scrollBottomOverscroll = 0;
+  static const double _nextChapterTriggerExtent = 64.0;
+  static const double _defaultFallbackAspectRatio = 0.7;
+  double _lastFallbackAspectRatio = _defaultFallbackAspectRatio;
   final Map<String, double> _imageAspectRatios = {};
   final Map<String, int> _imageRetryCounts = {};
   final Map<int, ReaderPageVisibility> _visiblePages = {};
   ReaderMode _readerMode = ReaderMode.scroll;
-  bool _needsScrollJump = false;
+
+  double get _effectiveFallbackAspectRatio => dynamicFallbackAspectRatio(
+    _imageAspectRatios.values,
+    defaultAspectRatio: _defaultFallbackAspectRatio,
+  );
 
   final Map<String, String> _titleForAlbum = {};
   final Map<String, int> _episodeIndexForAlbum = {};
@@ -83,6 +100,7 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   @override
   void dispose() {
     _syncTimer?.cancel();
+    _preloadTimer?.cancel();
     if (_dirtyProgress) {
       unawaited(
         (_pendingSync ?? Future<void>.value()).whenComplete(
@@ -92,10 +110,26 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
     _toolbarVisible.dispose();
     _visibilityTick.dispose();
+    _nextChapterPullProgress.dispose();
     _scrollZoomController.dispose();
     _scrollController.dispose();
+    for (final controller in _retiredScrollControllers) {
+      controller.dispose();
+    }
+    _retiredScrollControllers.clear();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _resetScrollController() {
+    final oldController = _scrollController;
+    _scrollController = ScrollController();
+    _retiredScrollControllers.add(oldController);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiredScrollControllers.remove(oldController)) {
+        oldController.dispose();
+      }
+    });
   }
 
   @override
@@ -125,18 +159,30 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
   }
 
   Future<void> _openChapter(String? photoId, AlbumDetail album) async {
-    if (photoId == null || photoId.isEmpty) return;
-    await _flushSync();
-    _invalidateAlbum();
-    List<ReadingProgress> latestProgress = const [];
+    if (photoId == null || photoId.isEmpty || _openingChapter) return;
+    _openingChapter = true;
     try {
-      latestProgress = await _repo.getAlbumProgress(album.albumId);
-    } catch (_) {}
-    if (!mounted) return;
-    context.replace(
-      '/reader/$photoId',
-      extra: ReaderInitialData(album: album, progressList: latestProgress),
-    );
+      _preloadTimer?.cancel();
+      final repo = _repo;
+      if (repo is DirectMangaRepository) {
+        repo.imageService.cancelPendingPreloads();
+      }
+      await _flushSync();
+      _invalidateAlbum();
+      List<ReadingProgress> latestProgress = const [];
+      try {
+        latestProgress = await _repo.getAlbumProgress(album.albumId);
+      } catch (_) {}
+      if (!mounted) return;
+      context.replace(
+        '/reader/$photoId',
+        extra: ReaderInitialData(album: album, progressList: latestProgress),
+      );
+    } finally {
+      if (mounted) {
+        _openingChapter = false;
+      }
+    }
   }
 
   void _toggleReaderMode() {
@@ -146,8 +192,10 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _scrollZoomController.value = Matrix4.identity();
     _isScrollZoomed = false;
     if (next == ReaderMode.scroll) {
-      _needsScrollJump = true;
-      _resumeAttempts = 0;
+      _visiblePages.clear();
+      _scrollAnchorIndex = _currentIndex;
+      _scrollJumpGeneration += 1;
+      _resetScrollController();
     }
     ref.read(configProvider.notifier).setReaderMode(next);
   }
@@ -172,56 +220,44 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final target = resumeTargetIndex(imageIndex, pageCount);
     if (target == null) return;
     _resumeAppliedForPhotoId = photoId;
-    _resumeAttempts = 0;
     _currentIndex = target;
+    if (_readerMode == ReaderMode.scroll) {
+      _scrollAnchorIndex = target;
+    }
     _hasFinished = isFinished || isFinishedPage(target, pageCount);
     _dirtyProgress = true;
     _scheduleSync();
-    if (_readerMode == ReaderMode.scroll && target > 0) {
-      _resumeJumpActive = true;
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _resumeToIndex(target),
-      );
-    }
   }
 
-  void _resumeToIndex(int index) {
-    if (_readerMode == ReaderMode.paged) {
-      _resumeJumpActive = false;
-      return;
+  void _jumpToPage(int index, {required int pageCount, bool hideToolbar = false}) {
+    if (pageCount <= 0) return;
+    final target = index.clamp(0, pageCount - 1).toInt();
+    _preloadTimer?.cancel();
+    _lastPreloadedIndex = -1;
+    final repo = _repo;
+    if (repo is DirectMangaRepository) {
+      repo.imageService.cancelPendingPreloads();
     }
-    if (!mounted || !isResumableIndex(index, _imageKeys.length)) {
-      _resumeJumpActive = false;
-      return;
+    if (hideToolbar) {
+      _toolbarVisible.value = false;
     }
-
-    final keyContext = _imageKeys[index].currentContext;
-    if (keyContext != null) {
-      Scrollable.ensureVisible(
-        keyContext,
-        duration: Duration.zero,
-        alignment: 0,
-      );
-      _resumeJumpActive = false;
-      _scheduleVisibilityCheck();
-      return;
+    _scrollZoomController.value = Matrix4.identity();
+    _isScrollZoomed = false;
+    if (_readerMode == ReaderMode.scroll) {
+      _visiblePages.clear();
+      _scrollBottomOverscroll = 0;
+      _nextChapterPullProgress.value = 0;
+      _scrollAnchorIndex = target;
+      _scrollJumpGeneration += 1;
+      _resetScrollController();
     }
-
-    if (_scrollController.hasClients && canAttemptResumeJump(_resumeAttempts)) {
-      _resumeAttempts += 1;
-      final targetOffset = estimatedOffsetForIndex(
-        index,
-        itemExtents: _estimatedItemExtents,
-        fallbackExtent: _fallbackItemExtent,
-      );
-      final maxOffset = _scrollController.position.maxScrollExtent;
-      _scrollController.jumpTo(targetOffset.clamp(0.0, maxOffset).toDouble());
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _resumeToIndex(index),
-      );
-    } else {
-      _resumeJumpActive = false;
-    }
+    setState(() {
+      _currentIndex = target;
+      if (isFinishedPage(target, pageCount)) {
+        _hasFinished = true;
+      }
+    });
+    _scheduleSync();
   }
 
   Future<void> _syncCurrentProgress() async {
@@ -262,32 +298,75 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     _syncTimer = Timer(readerProgressSyncDebounce, _syncCurrentProgress);
   }
 
+  void _schedulePreloadImages(
+    List<String> urls, {
+    required int preloadCount,
+    required int targetImageWidth,
+  }) {
+    if (!mounted || urls.isEmpty || targetImageWidth <= 0) return;
+    if (_currentIndex == _lastPreloadedIndex &&
+        targetImageWidth == _lastPreloadedTargetWidth) {
+      return;
+    }
+    _preloadTimer?.cancel();
+    _preloadTimer = Timer(readerPreloadDebounce, () {
+      if (!mounted) return;
+      _preloadImages(
+        urls,
+        preloadCount: preloadCount,
+        targetImageWidth: targetImageWidth,
+      );
+    });
+  }
+
   void _preloadImages(
     List<String> urls, {
     required int preloadCount,
     required int targetImageWidth,
   }) {
-    if (!mounted) return;
+    if (!mounted || urls.isEmpty || targetImageWidth <= 0) return;
     if (_currentIndex == _lastPreloadedIndex &&
         targetImageWidth == _lastPreloadedTargetWidth) {
       return;
     }
     _lastPreloadedIndex = _currentIndex;
     _lastPreloadedTargetWidth = targetImageWidth;
-    if (targetImageWidth <= 0) return;
     final range = preloadRange(
       currentIndex: _currentIndex,
       urlCount: urls.length,
       preloadCount: preloadCount,
+      preloadBefore: 1,
     );
     if (range == null) return;
-    for (int i = range.start; i <= range.end; i++) {
-      final url = urls[i];
+
+    final repo = _repo;
+    ImageProvider preloadProviderFor(String url) {
+      final base = repo is DirectMangaRepository
+          ? repo.preloadImageProvider(url)
+          : repo.imageProvider(url);
+      return ResizeImage(base, width: targetImageWidth);
+    }
+
+    final center = _currentIndex.clamp(range.start, range.end).toInt();
+    final orderedIndices = <int>[center];
+    for (var offset = 1; ; offset++) {
+      final after = center + offset;
+      final before = center - offset;
+      var added = false;
+      if (after <= range.end) {
+        orderedIndices.add(after);
+        added = true;
+      }
+      if (before >= range.start) {
+        orderedIndices.add(before);
+        added = true;
+      }
+      if (!added) break;
+    }
+
+    for (final i in orderedIndices) {
       unawaited(
-        precacheImage(
-          ResizeImage(_repo.imageProvider(url), width: targetImageWidth),
-          context,
-        ).catchError((_) {}),
+        precacheImage(preloadProviderFor(urls[i]), context).catchError((_) {}),
       );
     }
   }
@@ -322,7 +401,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     ReaderPageVisibility visibility, {
     required int pageCount,
   }) {
-    if (_resumeJumpActive) return;
     if (!isValidPageIndex(visibility.index, pageCount)) return;
     updateVisiblePages(_visiblePages, visibility);
 
@@ -336,42 +414,41 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     }
   }
 
-  void _updateEstimatedItemExtents(List<String> urls, double viewportWidth) {
-    final estimate = estimateItemExtents(
-      urls: urls,
-      viewportWidth: viewportWidth,
-      fallbackAspectRatio: _fallbackAspectRatio,
-      imageAspectRatios: _imageAspectRatios,
-    );
-    if (estimate == null) return;
-    _fallbackItemExtent = estimate.fallbackExtent;
-    _estimatedItemExtents = estimate.itemExtents;
-  }
-
   void _handleImageAspectRatio(String url, double aspectRatio) {
     if (!mounted || !aspectRatio.isFinite || aspectRatio <= 0) return;
     final previous = _imageAspectRatios[url];
     if (previous != null && (previous - aspectRatio).abs() < 0.001) return;
     _imageAspectRatios[url] = aspectRatio;
+    final nextFallback = _effectiveFallbackAspectRatio;
+    if ((nextFallback - _lastFallbackAspectRatio).abs() > 0.05) {
+      setState(() {
+        _lastFallbackAspectRatio = nextFallback;
+      });
+    }
   }
 
   void _preparePageState(PhotoDetail photo) {
     if (_pageStatePhotoId == photo.photoId &&
-        _imageKeys.length == photo.imageUrls.length) {
+        _pageStatePageCount == photo.imageUrls.length) {
       return;
     }
 
     _pageStatePhotoId = photo.photoId;
+    _pageStatePageCount = photo.imageUrls.length;
     _visiblePages.clear();
+    _imageAspectRatios.clear();
+    _lastFallbackAspectRatio = _defaultFallbackAspectRatio;
+    _scrollBottomOverscroll = 0;
+    _nextChapterPullProgress.value = 0;
     _scrollZoomController.value = Matrix4.identity();
     _isScrollZoomed = false;
-    _imageKeys
-      ..clear()
-      ..addAll(List.generate(photo.imageUrls.length, (_) => GlobalKey()));
     _lastPreloadedIndex = -1;
     _lastPreloadedTargetWidth = 0;
     if (_resumeAppliedForPhotoId != photo.photoId) {
       _currentIndex = 0;
+      _scrollAnchorIndex = 0;
+      _scrollJumpGeneration += 1;
+      _resetScrollController();
       _hasFinished = isFinishedPage(0, photo.imageUrls.length);
       if (photo.imageUrls.isNotEmpty) {
         _scheduleSync();
@@ -490,7 +567,6 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
     final screenWidth = mediaQuery.size.width;
     final targetImageWidth = (screenWidth * mediaQuery.devicePixelRatio)
         .toInt();
-    _updateEstimatedItemExtents(photo.imageUrls, screenWidth);
     final preloadCount = ref.read(configProvider).preloadCount;
     final readerMode = ref.watch(configProvider.select((c) => c.readerMode));
     _readerMode = readerMode;
@@ -533,16 +609,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _preloadImages(
+      _schedulePreloadImages(
         photo.imageUrls,
         preloadCount: preloadCount,
         targetImageWidth: targetImageWidth,
       );
-      if (readerMode == ReaderMode.scroll && _needsScrollJump) {
-        _needsScrollJump = false;
-        _resumeJumpActive = _currentIndex > 0;
-        _resumeToIndex(_currentIndex);
-      }
       _visibilityTick.value += 1;
     });
 
@@ -563,6 +634,11 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
           isFavorite: isFavorite,
           readerMode: readerMode,
           onToggleReaderMode: _toggleReaderMode,
+          onJumpToPage: (index, {hideToolbar = false}) => _jumpToPage(
+            index,
+            pageCount: photo.imageUrls.length,
+            hideToolbar: hideToolbar,
+          ),
         );
       },
     );
@@ -575,8 +651,12 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             targetIndex: _currentIndex,
             imageProviderFor: (url) =>
                 ResizeImage(_repo.imageProvider(url), width: targetImageWidth),
-            onPageChanged: (index) =>
-                _setCurrentIndex(index, pageCount: photo.imageUrls.length),
+            onPageChanged: (index) {
+              if (_toolbarVisible.value) {
+                _toolbarVisible.value = false;
+              }
+              _setCurrentIndex(index, pageCount: photo.imageUrls.length);
+            },
             onLongPressPage: (url, index) => showImageDownloadSheet(
               context,
               ref,
@@ -588,6 +668,20 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
             onClearBackoff: () {
               if (_repo is DirectMangaRepository) {
                 _repo.imageService.clearBackoff();
+              }
+            },
+            onReachStartBoundary: () {
+              if (hasPrev) {
+                unawaited(_openChapter(prevPhotoId, album));
+              } else {
+                TopToast.show(context, l10n.readerFirstChapterHint);
+              }
+            },
+            onReachEndBoundary: () {
+              if (hasNext) {
+                unawaited(_openChapter(nextPhotoId, album));
+              } else {
+                TopToast.show(context, l10n.readerLastChapterHint);
               }
             },
             loadingMessage: l10n.imageLoading,
@@ -615,64 +709,237 @@ class _ReaderScreenState extends ConsumerState<ReaderScreen>
                   notification is UserScrollNotification) {
                 _scheduleVisibilityCheck();
               }
+              if (notification is UserScrollNotification &&
+                  notification.direction != ScrollDirection.idle &&
+                  _toolbarVisible.value) {
+                _toolbarVisible.value = false;
+              }
+              if (hasNext && !_openingChapter) {
+                if (notification is ScrollUpdateNotification) {
+                  final metrics = notification.metrics;
+                  if (notification.dragDetails != null) {
+                    if (metrics.pixels > metrics.maxScrollExtent) {
+                      _nextChapterPullProgress.value =
+                          ((metrics.pixels - metrics.maxScrollExtent) /
+                                  _nextChapterTriggerExtent)
+                              .clamp(0.0, 1.0);
+                    } else if (metrics.pixels < metrics.maxScrollExtent - 2) {
+                      _scrollBottomOverscroll = 0;
+                      if (_nextChapterPullProgress.value != 0) {
+                        _nextChapterPullProgress.value = 0;
+                      }
+                    }
+                  } else if (_nextChapterPullProgress.value >= 1.0) {
+                    _scrollBottomOverscroll = 0;
+                    _nextChapterPullProgress.value = 0;
+                    unawaited(_openChapter(nextPhotoId, album));
+                  }
+                } else if (notification is OverscrollNotification &&
+                    notification.dragDetails != null) {
+                  if (notification.overscroll > 0) {
+                    _scrollBottomOverscroll += notification.overscroll;
+                    _nextChapterPullProgress.value =
+                        (_scrollBottomOverscroll / _nextChapterTriggerExtent)
+                            .clamp(0.0, 1.0);
+                  }
+                } else if (notification is ScrollEndNotification) {
+                  final ready = _nextChapterPullProgress.value >= 1.0;
+                  _scrollBottomOverscroll = 0;
+                  _nextChapterPullProgress.value = 0;
+                  if (ready) {
+                    unawaited(_openChapter(nextPhotoId, album));
+                  }
+                }
+              }
               return false;
             },
-            child: ListView.builder(
+            child: CustomScrollView(
+              key: ValueKey('reader_scroll_${photo.photoId}_$_scrollJumpGeneration'),
               controller: _scrollController,
               physics: _isScrollZoomed
                   ? const NeverScrollableScrollPhysics()
                   : const AlwaysScrollableScrollPhysics(),
-              itemCount: photo.imageUrls.length,
-              itemBuilder: (context, index) {
-                final url = photo.imageUrls[index];
-                final retryCount = _imageRetryCounts[url] ?? 0;
-                final imageProvider = ResizeImage(
-                  _repo.imageProvider(url),
-                  width: targetImageWidth,
-                );
-                final placeholderAspectRatio =
-                    _imageAspectRatios[url] ?? _fallbackAspectRatio;
-                return GestureDetector(
-                  key: _imageKeys[index],
-                  onLongPress: () => showImageDownloadSheet(
-                    context,
-                    ref,
-                    url: url,
-                    fallbackName: '${widget.photoId}_$index.jpg',
+              center: photo.imageUrls.isEmpty ? null : _scrollCenterKey,
+              slivers: [
+                if (photo.imageUrls.isNotEmpty) ...[
+                  if (_scrollAnchorIndex.clamp(0, photo.imageUrls.length - 1) > 0)
+                    SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, i) {
+                          final anchor = _scrollAnchorIndex
+                              .clamp(0, photo.imageUrls.length - 1)
+                              .toInt();
+                          final pageIndex = anchor - 1 - i;
+                          return _buildScrollPageItem(
+                            context,
+                            l10n: l10n,
+                            photo: photo,
+                            index: pageIndex,
+                            targetImageWidth: targetImageWidth,
+                          );
+                        },
+                        childCount: _scrollAnchorIndex
+                            .clamp(0, photo.imageUrls.length - 1)
+                            .toInt(),
+                      ),
+                    ),
+                  SliverList(
+                    key: _scrollCenterKey,
+                    delegate: SliverChildBuilderDelegate(
+                      (context, i) {
+                        final anchor = _scrollAnchorIndex
+                            .clamp(0, photo.imageUrls.length - 1)
+                            .toInt();
+                        final pageIndex = anchor + i;
+                        if (pageIndex == photo.imageUrls.length) {
+                          return _buildScrollChapterFooter(
+                            context,
+                            l10n: l10n,
+                            album: album,
+                            hasNext: hasNext,
+                            nextPhotoId: nextPhotoId,
+                          );
+                        }
+                        return _buildScrollPageItem(
+                          context,
+                          l10n: l10n,
+                          photo: photo,
+                          index: pageIndex,
+                          targetImageWidth: targetImageWidth,
+                        );
+                      },
+                      childCount:
+                          photo.imageUrls.length -
+                          _scrollAnchorIndex
+                              .clamp(0, photo.imageUrls.length - 1)
+                              .toInt() +
+                          1,
+                    ),
                   ),
-                  behavior: HitTestBehavior.translucent,
-                  child: ReaderPageImage(
-                    key: ValueKey('reader_image_${url}_$retryCount'),
-                    index: index,
-                    imageProvider: imageProvider,
-                    scrollController: _scrollController,
-                    visibilityTick: _visibilityTick,
-                    placeholderAspectRatio: placeholderAspectRatio,
-                    loadingMessage: l10n.imageLoading,
-                    failedMessage: l10n.imageLoadFailed,
-                    onVisibilityChanged: (visibility) =>
-                        _handlePageVisibilityChanged(
-                          visibility,
-                          pageCount: photo.imageUrls.length,
-                        ),
-                    onAspectRatioChanged: (aspectRatio) =>
-                        _handleImageAspectRatio(url, aspectRatio),
-                    onRetry: () {
-                      if (_repo is DirectMangaRepository) {
-                        _repo.imageService.clearBackoff();
-                      }
-                      setState(() {
-                        _imageRetryCounts[url] = retryCount + 1;
-                      });
-                    },
-                  ),
-                );
-              },
+                ],
+              ],
             ),
           ),
         ),
         toolbar,
       ],
+    );
+  }
+
+  Widget _buildScrollPageItem(
+    BuildContext context, {
+    required AppLocalizations l10n,
+    required PhotoDetail photo,
+    required int index,
+    required int targetImageWidth,
+  }) {
+    final url = photo.imageUrls[index];
+    final retryCount = _imageRetryCounts[url] ?? 0;
+    final imageProvider = ResizeImage(
+      _repo.imageProvider(url),
+      width: targetImageWidth,
+    );
+    final placeholderAspectRatio =
+        _imageAspectRatios[url] ?? _effectiveFallbackAspectRatio;
+    return GestureDetector(
+      onLongPress: () => showImageDownloadSheet(
+        context,
+        ref,
+        url: url,
+        fallbackName: '${widget.photoId}_$index.jpg',
+      ),
+      behavior: HitTestBehavior.translucent,
+      child: ReaderPageImage(
+        key: ValueKey('reader_image_${url}_$retryCount'),
+        index: index,
+        imageProvider: imageProvider,
+        scrollController: _scrollController,
+        visibilityTick: _visibilityTick,
+        placeholderAspectRatio: placeholderAspectRatio,
+        loadingMessage: l10n.imageLoading,
+        failedMessage: l10n.imageLoadFailed,
+        onVisibilityChanged: (visibility) => _handlePageVisibilityChanged(
+          visibility,
+          pageCount: photo.imageUrls.length,
+        ),
+        onAspectRatioChanged: (aspectRatio) =>
+            _handleImageAspectRatio(url, aspectRatio),
+        onRetry: () {
+          if (_repo is DirectMangaRepository) {
+            _repo.imageService.clearBackoff();
+          }
+          setState(() {
+            _imageRetryCounts[url] = retryCount + 1;
+          });
+        },
+      ),
+    );
+  }
+
+  Widget _buildScrollChapterFooter(
+    BuildContext context, {
+    required AppLocalizations l10n,
+    required AlbumDetail album,
+    required bool hasNext,
+    required String? nextPhotoId,
+  }) {
+    final theme = Theme.of(context);
+    return SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 112,
+        child: Center(
+          child: hasNext
+              ? ValueListenableBuilder<double>(
+                  valueListenable: _nextChapterPullProgress,
+                  builder: (context, progress, _) {
+                    final ready = progress >= 1.0;
+                    final color = ready
+                        ? theme.colorScheme.primary
+                        : theme.colorScheme.onSurfaceVariant;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _openChapter(nextPhotoId, album),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 20,
+                          vertical: 12,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              ready
+                                  ? Icons.keyboard_double_arrow_up_rounded
+                                  : Icons.keyboard_arrow_up_rounded,
+                              color: color,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              ready
+                                  ? l10n.readerReleaseNextChapter
+                                  : l10n.readerPullNextChapter,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: color,
+                                fontWeight: ready
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                )
+              : Text(
+                  l10n.readerLastChapterHint,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+        ),
+      ),
     );
   }
 }

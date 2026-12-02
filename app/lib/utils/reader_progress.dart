@@ -36,6 +36,9 @@ const int readerResumeMaxAttempts = 20;
 /// 进度同步的防抖时长：连续翻页时只在停稳后 flush 一次。
 const Duration readerProgressSyncDebounce = Duration(seconds: 1);
 
+/// 预加载防抖时长：快速连续翻页/跳页时仅先加载目标页，停稳后再触发邻页预加载。
+const Duration readerPreloadDebounce = Duration(milliseconds: 200);
+
 /// 页码是否落在 [0, pageCount) 有效范围内。
 bool isValidPageIndex(int index, int pageCount) =>
     pageCount > 0 && index >= 0 && index < pageCount;
@@ -172,17 +175,40 @@ double estimatedOffsetForIndex(
   return offset;
 }
 
-/// 预加载的页码区间（含端点）：从当前页起向后 [preloadCount] 页，
+/// 预加载的页码区间（含端点）：向前 [preloadBefore] 页、向后 [preloadCount] 页，
 /// 两端都钳制到 [0, urlCount - 1]；没有图片时返回 null。
 ({int start, int end})? preloadRange({
   required int currentIndex,
   required int urlCount,
   required int preloadCount,
+  int preloadBefore = 0,
 }) {
   if (urlCount <= 0) return null;
-  final start = currentIndex.clamp(0, urlCount - 1).toInt();
+  final clampedCurrent = currentIndex.clamp(0, urlCount - 1).toInt();
+  final start = preloadBefore <= 0
+      ? clampedCurrent
+      : (clampedCurrent - preloadBefore).clamp(0, urlCount - 1).toInt();
   final end = preloadCount <= 0
-      ? start
+      ? clampedCurrent
       : (currentIndex + preloadCount).clamp(0, urlCount - 1).toInt();
   return (start: start, end: end);
+}
+
+/// 根据已加载图片的宽高比计算动态兜底宽高比（取中位数，避免极端长图/横图拉偏）。
+/// 当没有有效样本时退回 [defaultAspectRatio]。
+double dynamicFallbackAspectRatio(
+  Iterable<double> aspectRatios, {
+  required double defaultAspectRatio,
+}) {
+  final valid = [
+    for (final ratio in aspectRatios)
+      if (ratio.isFinite && ratio > 0) ratio,
+  ];
+  if (valid.isEmpty) return defaultAspectRatio;
+  valid.sort();
+  final mid = valid.length ~/ 2;
+  if (valid.length.isOdd) {
+    return valid[mid];
+  }
+  return (valid[mid - 1] + valid[mid]) / 2;
 }

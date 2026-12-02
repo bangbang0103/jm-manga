@@ -638,6 +638,60 @@ abstract class AppLocalizations {
   /// **'Page {current} / {total}'**
   String pageCounter(Object current, Object total);
 
+  /// No description provided for @jumpToPageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump to page'**
+  String get jumpToPageTitle;
+
+  /// No description provided for @jumpToPageHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter page (1 - {total})'**
+  String jumpToPageHint(int total);
+
+  /// No description provided for @jumpToPageInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Please enter a page between 1 and {total}'**
+  String jumpToPageInvalid(int total);
+
+  /// No description provided for @actionJump.
+  ///
+  /// In en, this message translates to:
+  /// **'Jump'**
+  String get actionJump;
+
+  /// No description provided for @jumpToPageCancelHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Release to cancel'**
+  String get jumpToPageCancelHint;
+
+  /// No description provided for @readerPullNextChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep scrolling for next chapter'**
+  String get readerPullNextChapter;
+
+  /// No description provided for @readerReleaseNextChapter.
+  ///
+  /// In en, this message translates to:
+  /// **'Release to open next chapter'**
+  String get readerReleaseNextChapter;
+
+  /// No description provided for @readerFirstChapterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Already on the first chapter'**
+  String get readerFirstChapterHint;
+
+  /// No description provided for @readerLastChapterHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Already on the last chapter'**
+  String get readerLastChapterHint;
+
   /// No description provided for @finishedBadge.
   ///
   /// In en, this message translates to:

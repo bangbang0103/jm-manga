@@ -301,6 +301,37 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get jumpToPageTitle => '跳转到指定页';
+
+  @override
+  String jumpToPageHint(int total) {
+    return '输入页码（1 - $total）';
+  }
+
+  @override
+  String jumpToPageInvalid(int total) {
+    return '请输入 1 到 $total 之间的页码';
+  }
+
+  @override
+  String get actionJump => '跳转';
+
+  @override
+  String get jumpToPageCancelHint => '松手取消跳转';
+
+  @override
+  String get readerPullNextChapter => '继续下滑进入下一章';
+
+  @override
+  String get readerReleaseNextChapter => '松手进入下一章';
+
+  @override
+  String get readerFirstChapterHint => '已是第一话';
+
+  @override
+  String get readerLastChapterHint => '已是最后一话';
+
+  @override
   String get finishedBadge => '已读完';
 
   @override

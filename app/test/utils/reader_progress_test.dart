@@ -498,6 +498,55 @@ void main() {
       expect(range.start, 4);
       expect(range.end, 4);
     });
+
+    test('includes previous page when preloadBefore is set', () {
+      final range = preloadRange(
+        currentIndex: 4,
+        urlCount: 10,
+        preloadCount: 3,
+        preloadBefore: 1,
+      )!;
+      expect(range.start, 3);
+      expect(range.end, 7);
+
+      final atStart = preloadRange(
+        currentIndex: 0,
+        urlCount: 10,
+        preloadCount: 3,
+        preloadBefore: 1,
+      )!;
+      expect(atStart.start, 0);
+      expect(atStart.end, 3);
+    });
+  });
+
+  group('dynamicFallbackAspectRatio', () {
+    test('returns default when there are no valid aspect ratios', () {
+      expect(
+        dynamicFallbackAspectRatio(
+          const [0, -1, double.nan, double.infinity],
+          defaultAspectRatio: 0.7,
+        ),
+        0.7,
+      );
+    });
+
+    test('returns median for odd and even sample counts', () {
+      expect(
+        dynamicFallbackAspectRatio(
+          const [0.25, 0.3, 0.9],
+          defaultAspectRatio: 0.7,
+        ),
+        0.3,
+      );
+      expect(
+        dynamicFallbackAspectRatio(
+          const [0.2, 0.4, 0.6, 1.0],
+          defaultAspectRatio: 0.7,
+        ),
+        closeTo(0.5, 1e-6),
+      );
+    });
   });
 
   group('ReaderPageVisibility.hidden', () {

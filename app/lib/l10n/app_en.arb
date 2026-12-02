@@ -150,6 +150,29 @@
       "total": {}
     }
   },
+  "jumpToPageTitle": "Jump to page",
+  "jumpToPageHint": "Enter page (1 - {total})",
+  "@jumpToPageHint": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "jumpToPageInvalid": "Please enter a page between 1 and {total}",
+  "@jumpToPageInvalid": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "actionJump": "Jump",
+  "jumpToPageCancelHint": "Release to cancel",
+  "readerPullNextChapter": "Keep scrolling for next chapter",
+  "readerReleaseNextChapter": "Release to open next chapter",
+  "readerFirstChapterHint": "Already on the first chapter",
+  "readerLastChapterHint": "Already on the last chapter",
   "finishedBadge": "Finished",
   "settingsTitle": "Settings",
   "sectionAccounts": "JM Comic Accounts",

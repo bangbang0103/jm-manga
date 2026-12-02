@@ -302,6 +302,37 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get jumpToPageTitle => 'Jump to page';
+
+  @override
+  String jumpToPageHint(int total) {
+    return 'Enter page (1 - $total)';
+  }
+
+  @override
+  String jumpToPageInvalid(int total) {
+    return 'Please enter a page between 1 and $total';
+  }
+
+  @override
+  String get actionJump => 'Jump';
+
+  @override
+  String get jumpToPageCancelHint => 'Release to cancel';
+
+  @override
+  String get readerPullNextChapter => 'Keep scrolling for next chapter';
+
+  @override
+  String get readerReleaseNextChapter => 'Release to open next chapter';
+
+  @override
+  String get readerFirstChapterHint => 'Already on the first chapter';
+
+  @override
+  String get readerLastChapterHint => 'Already on the last chapter';
+
+  @override
   String get finishedBadge => 'Finished';
 
   @override

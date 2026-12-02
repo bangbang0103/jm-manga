@@ -19,6 +19,8 @@ class PagedReaderView extends StatefulWidget {
   final void Function(String url, int index) onLongPressPage;
   final VoidCallback onToggleToolbar;
   final VoidCallback onClearBackoff;
+  final VoidCallback? onReachStartBoundary;
+  final VoidCallback? onReachEndBoundary;
   final String loadingMessage;
   final String failedMessage;
 
@@ -31,6 +33,8 @@ class PagedReaderView extends StatefulWidget {
     required this.onLongPressPage,
     required this.onToggleToolbar,
     required this.onClearBackoff,
+    this.onReachStartBoundary,
+    this.onReachEndBoundary,
     required this.loadingMessage,
     required this.failedMessage,
   });
@@ -46,6 +50,9 @@ class _PagedReaderViewState extends State<PagedReaderView> {
   final Map<int, TransformationController> _zoomControllers = {};
   bool _isCurrentPageZoomed = false;
   int? _animationTarget;
+  double _overscrollAccumulator = 0;
+  bool _boundaryTriggered = false;
+  bool _suppressPageChanged = false;
 
   @override
   void initState() {
@@ -83,7 +90,12 @@ class _PagedReaderViewState extends State<PagedReaderView> {
         _currentPage = target;
         _isCurrentPageZoomed = false;
         _animationTarget = null;
-        _controller.jumpToPage(target);
+        _suppressPageChanged = true;
+        try {
+          _controller.jumpToPage(target);
+        } finally {
+          _suppressPageChanged = false;
+        }
         setState(() {});
       });
     }
@@ -124,9 +136,19 @@ class _PagedReaderViewState extends State<PagedReaderView> {
     if (width <= 0) return;
     final fraction = details.localPosition.dx / width;
     if (fraction < 0.3) {
-      _goToPage(_tapBasePage - 1);
+      if (widget.imageUrls.isEmpty) return;
+      if (_tapBasePage <= 0) {
+        widget.onReachStartBoundary?.call();
+      } else {
+        _goToPage(_tapBasePage - 1);
+      }
     } else if (fraction > 0.7) {
-      _goToPage(_tapBasePage + 1);
+      if (widget.imageUrls.isEmpty) return;
+      if (_tapBasePage >= widget.imageUrls.length - 1) {
+        widget.onReachEndBoundary?.call();
+      } else {
+        _goToPage(_tapBasePage + 1);
+      }
     } else {
       widget.onToggleToolbar();
     }
@@ -139,7 +161,43 @@ class _PagedReaderViewState extends State<PagedReaderView> {
         return GestureDetector(
           onTapUp: (details) => _handleTapUp(details, constraints.maxWidth),
           behavior: HitTestBehavior.opaque,
-          child: PageView.builder(
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth != 0) return false;
+              if (notification is ScrollStartNotification ||
+                  notification is ScrollEndNotification) {
+                _overscrollAccumulator = 0;
+                _boundaryTriggered = false;
+              } else if (notification is OverscrollNotification &&
+                  !_boundaryTriggered &&
+                  widget.imageUrls.isNotEmpty) {
+                _overscrollAccumulator += notification.overscroll;
+                if (_overscrollAccumulator < -48 && _currentPage <= 0) {
+                  _boundaryTriggered = true;
+                  widget.onReachStartBoundary?.call();
+                } else if (_overscrollAccumulator > 48 &&
+                    _currentPage >= widget.imageUrls.length - 1) {
+                  _boundaryTriggered = true;
+                  widget.onReachEndBoundary?.call();
+                }
+              } else if (notification is ScrollUpdateNotification &&
+                  !_boundaryTriggered &&
+                  widget.imageUrls.isNotEmpty) {
+                if (notification.metrics.pixels <
+                        notification.metrics.minScrollExtent - 48 &&
+                    _currentPage <= 0) {
+                  _boundaryTriggered = true;
+                  widget.onReachStartBoundary?.call();
+                } else if (notification.metrics.pixels >
+                        notification.metrics.maxScrollExtent + 48 &&
+                    _currentPage >= widget.imageUrls.length - 1) {
+                  _boundaryTriggered = true;
+                  widget.onReachEndBoundary?.call();
+                }
+              }
+              return false;
+            },
+            child: PageView.builder(
             controller: _controller,
             physics: _isCurrentPageZoomed
                 ? const NeverScrollableScrollPhysics()
@@ -161,7 +219,9 @@ class _PagedReaderViewState extends State<PagedReaderView> {
               if (_animationTarget == index) {
                 _animationTarget = null;
               }
-              widget.onPageChanged(index);
+              if (!_suppressPageChanged) {
+                widget.onPageChanged(index);
+              }
             },
             itemBuilder: (context, index) {
               final url = widget.imageUrls[index];
@@ -205,6 +265,7 @@ class _PagedReaderViewState extends State<PagedReaderView> {
                 ),
               );
             },
+          ),
           ),
         );
       },

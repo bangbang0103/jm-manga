@@ -119,6 +119,29 @@
   "chapterTitle": "第 {number} 话",
   "readNow": "立即阅读",
   "pageCounter": "第 {current} / {total} 页",
+  "jumpToPageTitle": "跳转到指定页",
+  "jumpToPageHint": "输入页码（1 - {total}）",
+  "@jumpToPageHint": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "jumpToPageInvalid": "请输入 1 到 {total} 之间的页码",
+  "@jumpToPageInvalid": {
+    "placeholders": {
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "actionJump": "跳转",
+  "jumpToPageCancelHint": "松手取消跳转",
+  "readerPullNextChapter": "继续下滑进入下一章",
+  "readerReleaseNextChapter": "松手进入下一章",
+  "readerFirstChapterHint": "已是第一话",
+  "readerLastChapterHint": "已是最后一话",
   "finishedBadge": "已读完",
   "settingsTitle": "设置",
   "sectionAccounts": "JM 账号",

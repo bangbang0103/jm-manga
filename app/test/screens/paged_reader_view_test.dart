@@ -16,6 +16,8 @@ void main() {
       ValueChanged<int>? onPageChanged,
       void Function(String url, int index)? onLongPressPage,
       VoidCallback? onToggleToolbar,
+      VoidCallback? onReachStartBoundary,
+      VoidCallback? onReachEndBoundary,
     }) {
       return testable(
         PagedReaderView(
@@ -26,6 +28,8 @@ void main() {
           onLongPressPage: onLongPressPage ?? (_, _) {},
           onToggleToolbar: onToggleToolbar ?? () {},
           onClearBackoff: () {},
+          onReachStartBoundary: onReachStartBoundary,
+          onReachEndBoundary: onReachEndBoundary,
           loadingMessage: 'Loading',
           failedMessage: 'Failed',
         ),
@@ -203,6 +207,35 @@ void main() {
         closeTo(1.0, 1e-6),
       );
       expect(tester.widget<PageView>(find.byType(PageView)).physics, isNull);
+    });
+
+    testWidgets('tapping past first or last page invokes boundary callbacks', (
+      WidgetTester tester,
+    ) async {
+      var startReached = 0;
+      var endReached = 0;
+      await tester.pumpWidget(
+        buildView(
+          imageUrls: const ['u0', 'u1'],
+          onReachStartBoundary: () => startReached++,
+          onReachEndBoundary: () => endReached++,
+        ),
+      );
+      await tester.pump();
+
+      // 第 1 页点击左侧 30% -> 触发起始边界回调。
+      await tester.tapAt(const Offset(40, 300));
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
+      expect(startReached, 1);
+      expect(endReached, 0);
+
+      // 翻到最后一页后点击右侧 30% -> 触发末尾边界回调。
+      await tester.tapAt(const Offset(760, 300));
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tapAt(const Offset(760, 300));
+      await tester.pump(kDoubleTapTimeout + const Duration(milliseconds: 20));
+      expect(endReached, 1);
     });
   });
 }
