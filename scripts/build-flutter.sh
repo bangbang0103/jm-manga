@@ -205,7 +205,7 @@ build_ios() {
   mkdir -p "${out_dir}"
 
   if [[ "${IOS_EXPORT}" == "unsigned-ipa" ]]; then
-    local unsigned_root unsigned_ipa
+    local unsigned_root unsigned_ipa bundle_path="Payload/JMManga.app"
     unsigned_root="${ROOT_DIR}/app/build/ios/unsigned-ipa"
     unsigned_ipa="${out_dir}/${APP_NAME}-unsigned-ipa-v${version}-ios-${MODE}.ipa"
 
@@ -219,10 +219,16 @@ build_ios() {
 
     rm -rf "${unsigned_root}"
     mkdir -p "${unsigned_root}/Payload"
-    cp -R "${ROOT_DIR}/app/build/ios/iphoneos/Runner.app" "${unsigned_root}/Payload/Runner.app"
+    cp -R "${ROOT_DIR}/app/build/ios/iphoneos/Runner.app" "${unsigned_root}/${bundle_path}"
 
     rm -f "${unsigned_ipa}"
-    (cd "${unsigned_root}" && zip -qry "${unsigned_ipa}" Payload)
+    # 保留 Payload 根目录，避免将 macOS 扩展属性写入 IPA。
+    (cd "${unsigned_root}" && ditto -c -k --norsrc --keepParent Payload "${unsigned_ipa}")
+    unzip -tq "${unsigned_ipa}"
+    if ! unzip -Z1 "${unsigned_ipa}" | grep -Fx "${bundle_path}/Info.plist" >/dev/null; then
+      echo "Expected ${bundle_path}/Info.plist not found in ${unsigned_ipa}" >&2
+      exit 1
+    fi
     echo "Built ${unsigned_ipa}"
     write_checksum "${unsigned_ipa}"
     return
