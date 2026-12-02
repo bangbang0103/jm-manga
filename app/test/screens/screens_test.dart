@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
@@ -55,6 +56,74 @@ void main() {
       expect(find.text('Read Now'), findsOneWidget);
       expect(find.text('Album Title 12345'), findsWidgets);
     });
+
+    testWidgets(
+      'AlbumDetailScreen long-press copies title, author, and synopsis',
+      (WidgetTester tester) async {
+        final copied = <String>[];
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>;
+                copied.add(args['text'] as String);
+              }
+              return null;
+            });
+        addTearDown(
+          () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null),
+        );
+
+        final album = AlbumDetail(
+          albumId: '12345',
+          title: 'Unique Test Title',
+          description: 'Detailed Synopsis Text',
+          author: 'Author Name',
+          tags: const [],
+          episodes: const [
+            {'photo_id': 'ep1', 'title': 'Chapter 1', 'index': 1},
+          ],
+          isFavorite: false,
+        );
+
+        await tester.pumpWidget(
+          testable(
+            const AlbumDetailScreen(albumId: '12345'),
+            overrides: [
+              albumDetailProvider.overrideWith((ref, albumId) async => album),
+            ],
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.longPress(find.text('Unique Test Title').first);
+        await tester.pump();
+        expect(copied.last, 'Unique Test Title');
+        expect(find.text('Copied to clipboard'), findsOneWidget);
+
+        await tester.longPress(find.text('Unique Test Title').last);
+        await tester.pump();
+        expect(copied.last, 'Unique Test Title');
+
+        await tester.longPress(find.text('Author: Author Name'));
+        await tester.pump();
+        expect(copied.last, 'Author Name');
+
+        await tester.longPress(find.text('Detailed Synopsis Text'));
+        await tester.pump();
+        expect(copied.last, 'Detailed Synopsis Text');
+        expect(copied, [
+          'Unique Test Title',
+          'Unique Test Title',
+          'Author Name',
+          'Detailed Synopsis Text',
+        ]);
+
+        // Drain TopToast 2s auto-dismiss timer.
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+      },
+    );
 
     testWidgets('AlbumDetailScreen toggles chapter sort order', (
       WidgetTester tester,

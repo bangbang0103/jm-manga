@@ -58,8 +58,10 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
     super.dispose();
   }
 
-  Future<void> _copyAlbumId(BuildContext context, String id) async {
-    await Clipboard.setData(ClipboardData(text: id));
+  Future<void> _copyText(BuildContext context, String text) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: trimmed));
     if (context.mounted) {
       TopToast.show(
         context,
@@ -189,15 +191,18 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                   title: Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          album.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        child: GestureDetector(
+                          onLongPress: () => _copyText(context, album.title),
+                          child: Text(
+                            album.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () => _copyAlbumId(context, album.albumId),
+                        onTap: () => _copyText(context, album.albumId),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -245,17 +250,25 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                album.title,
-                                style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.bold,
+                              GestureDetector(
+                                onLongPress: () =>
+                                    _copyText(context, album.title),
+                                child: Text(
+                                  album.title,
+                                  style: theme.textTheme.titleLarge?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              Text(
-                                l10n.authorLabel(album.author),
-                                style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: theme.colorScheme.onSurfaceVariant,
+                              GestureDetector(
+                                onLongPress: () =>
+                                    _copyText(context, album.author),
+                                child: Text(
+                                  l10n.authorLabel(album.author),
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
                               if (album.likes != null || album.views != null)
@@ -305,9 +318,13 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                             ),
                           ),
                           const SizedBox(height: 8),
-                          Text(
-                            album.description,
-                            style: theme.textTheme.bodyMedium,
+                          GestureDetector(
+                            onLongPress: () =>
+                                _copyText(context, album.description),
+                            child: Text(
+                              album.description,
+                              style: theme.textTheme.bodyMedium,
+                            ),
                           ),
                           const SizedBox(height: 16),
                         ],
