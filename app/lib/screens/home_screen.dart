@@ -19,7 +19,6 @@ class HomeScreen extends ConsumerWidget {
 
   static const _categorySections = [
     'hanman',
-    'hanmansfw',
     'single',
     'another',
     'short',
@@ -30,7 +29,6 @@ class HomeScreen extends ConsumerWidget {
   static String _categoryName(AppLocalizations l10n, String slug) {
     return switch (slug) {
       'hanman' => l10n.categoryHanman,
-      'hanmansfw' => l10n.categoryHanmanSfw,
       'single' => l10n.categorySingle,
       'another' => l10n.categoryAnother,
       'short' => l10n.categoryShort,

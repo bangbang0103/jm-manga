@@ -89,6 +89,14 @@ void main() {
       expect(find.text('Rankings'), findsOneWidget);
       expect(find.text('Day'), findsOneWidget);
       expect(find.text('All'), findsOneWidget);
+      expect(find.text('Hanman'), findsOneWidget);
+      expect(find.text('General Hanman'), findsNothing);
+
+      await tester.tap(find.text('Week'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hanman'), findsOneWidget);
+      expect(find.text('General Hanman'), findsNothing);
     });
 
     testWidgets('switching sort updates dropdown label', (

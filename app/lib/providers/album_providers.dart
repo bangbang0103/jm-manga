@@ -11,6 +11,9 @@ import '../utils/tag_query_parser.dart';
 import 'paged_list_notifier.dart';
 import 'repository_provider.dart';
 
+/// JM `/categories/filter` 与 `/search` 每页实际返回的条目数。
+const jmSearchPageSize = 80;
+
 final searchProvider = StateNotifierProvider.autoDispose
     .family<SearchNotifier, AsyncValue<List<AlbumItem>>, SearchRequest>((
       ref,
@@ -31,6 +34,12 @@ class SearchNotifier extends ListPagedNotifier<AlbumItem> {
       completeWithoutResults(const []);
     }
   }
+
+  @override
+  int get pageSize => jmSearchPageSize;
+
+  @override
+  Object? itemKey(AlbumItem item) => item.albumId;
 
   Future<void> search() => load();
 
@@ -72,6 +81,12 @@ class RankingsNotifier extends ListPagedNotifier<AlbumItem> {
   }
 
   @override
+  int get pageSize => jmSearchPageSize;
+
+  @override
+  Object? itemKey(AlbumItem item) => item.albumId;
+
+  @override
   Future<List<AlbumItem>> fetchPage(int page) =>
       repo.getRankings(key.type, category: key.category, page: page);
 }
@@ -110,6 +125,12 @@ class CategoryNotifier extends ListPagedNotifier<AlbumItem> {
   CategoryNotifier(this.repo, this.key) {
     load();
   }
+
+  @override
+  int get pageSize => jmSearchPageSize;
+
+  @override
+  Object? itemKey(AlbumItem item) => item.albumId;
 
   @override
   Future<List<AlbumItem>> fetchPage(int page) => repo.getCategories(

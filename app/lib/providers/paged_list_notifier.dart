@@ -37,7 +37,7 @@ abstract class PagedListNotifier<T> extends StateNotifier<AsyncValue<T>> {
   Future<void> refresh() => load();
 
   Future<void> loadMore() async {
-    if (_loadingMore || !_hasMore) return;
+    if (_loadingMore || !_hasMore || !state.hasValue) return;
     final requestId = _requestId;
     _setLoadingMore(true);
     try {
@@ -75,16 +75,24 @@ abstract class PagedListNotifier<T> extends StateNotifier<AsyncValue<T>> {
       final results = await fetchPage(page);
       if (!mounted || requestId != _requestId) return;
       final items = itemsOf(results);
+      final current = append ? state.valueOrNull : null;
+      final merged = merge(current, results);
       if (items.isEmpty) {
         _hasMore = false;
       } else {
         _page = page;
         _hasMore = items.length >= pageSize;
+        if (append) {
+          final previousCount = current == null ? 0 : itemsOf(current).length;
+          // 追加页没有任何实际新增项（例如服务端越界页码返回重复页），
+          // 继续翻页只会重复请求同样的数据，直接停止分页。
+          if (itemsOf(merged).length <= previousCount) {
+            _hasMore = false;
+          }
+        }
       }
 
-      state = AsyncValue.data(
-        append ? merge(state.valueOrNull, results) : results,
-      );
+      state = AsyncValue.data(merged);
     } catch (e, st) {
       if (!mounted || requestId != _requestId) return;
       // 分页追加失败时不销毁已有列表，仅在首屏加载失败时置为 error 态。
@@ -106,9 +114,23 @@ abstract class ListPagedNotifier<Item> extends PagedListNotifier<List<Item>> {
   @override
   List<Item> itemsOf(List<Item> pageData) => pageData;
 
+  /// 去重键；返回 `null` 表示该项不参与去重。
+  ///
+  /// 子类覆盖后，[merge] 会按 key 保序去重：既消除 [next] 内部重复，
+  /// 也过滤掉已在 [current] 出现过的项。
+  Object? itemKey(Item item) => null;
+
   @override
-  List<Item> merge(List<Item>? current, List<Item> next) => [
-    ...current ?? const [],
-    ...next,
-  ];
+  List<Item> merge(List<Item>? current, List<Item> next) {
+    final previous = current ?? <Item>[];
+    final merged = <Item>[];
+    final seen = <Object>{};
+    for (final item in [...previous, ...next]) {
+      final key = itemKey(item);
+      if (key == null || seen.add(key)) {
+        merged.add(item);
+      }
+    }
+    return merged;
+  }
 }

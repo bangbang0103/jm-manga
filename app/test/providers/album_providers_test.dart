@@ -12,6 +12,9 @@ class _AlbumFakeRepository extends FakeApiRepository {
   final List<AlbumItem> rankingResults;
   final List<AlbumItem> categoryResults;
   final List<AlbumItem> favoriteResults;
+  final Map<int, List<AlbumItem>> searchPages;
+  final Map<int, List<AlbumItem>> rankingPages;
+  final Map<int, List<AlbumItem>> categoryPages;
   final AlbumDetail? albumDetail;
   final PhotoDetail? photoDetail;
 
@@ -20,13 +23,16 @@ class _AlbumFakeRepository extends FakeApiRepository {
     this.rankingResults = const [],
     this.categoryResults = const [],
     this.favoriteResults = const [],
+    this.searchPages = const {},
+    this.rankingPages = const {},
+    this.categoryPages = const {},
     this.albumDetail,
     this.photoDetail,
   });
 
   @override
   Future<List<AlbumItem>> search(String query, {int page = 1}) async {
-    return searchResults;
+    return searchPages[page] ?? searchResults;
   }
 
   @override
@@ -35,7 +41,7 @@ class _AlbumFakeRepository extends FakeApiRepository {
     String category = '0',
     int page = 1,
   }) async {
-    return rankingResults;
+    return rankingPages[page] ?? rankingResults;
   }
 
   @override
@@ -44,7 +50,7 @@ class _AlbumFakeRepository extends FakeApiRepository {
     String orderBy = 'mr',
     int page = 1,
   }) async {
-    return categoryResults;
+    return categoryPages[page] ?? categoryResults;
   }
 
   @override
@@ -126,6 +132,44 @@ void main() {
       expect(sub.read().valueOrNull?.length, 1);
       expect(sub.read().valueOrNull?.first.albumId, '1');
     });
+
+    test('uses 80 items per page and dedupes albumId', () async {
+      final repo = _AlbumFakeRepository(
+        searchPages: {
+          1: _albums(80),
+          2: _albums(50, start: 78),
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [apiRepositoryProvider.overrideWithValue(repo)],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(
+        searchProvider(const SearchRequest(keywords: 'one')),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final searchNotifier = container.read(
+        searchProvider(const SearchRequest(keywords: 'one')).notifier,
+      );
+      await _settle();
+
+      expect(searchNotifier.hasMore, isTrue);
+      expect(sub.read().valueOrNull?.length, 80);
+
+      await searchNotifier.loadMore();
+
+      // 第二页 50 条（不足 80）说明已是最后一页。
+      expect(searchNotifier.hasMore, isFalse);
+      final ids = sub.read().valueOrNull!.map((e) => e.albumId).toList();
+      // 第二页与第一页重叠 album-78/79，去重后为 128 条。
+      expect(ids.length, 128);
+      expect(ids.toSet().length, ids.length);
+      expect(ids.first, 'album-0');
+      expect(ids[80], 'album-80');
+      expect(ids.last, 'album-127');
+    });
   });
 
   group('RankingsNotifier', () {
@@ -144,6 +188,38 @@ void main() {
       await Future.delayed(Duration.zero);
 
       expect(notifier.state.valueOrNull?.length, 1);
+    });
+
+    test('uses 80 items per page and dedupes albumId', () async {
+      final repo = _AlbumFakeRepository(
+        rankingPages: {
+          1: _albums(80),
+          2: _albums(79, start: 79),
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [apiRepositoryProvider.overrideWithValue(repo)],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = container.read(
+        rankingsProvider(const RankingsKey('daily', '0')).notifier,
+      );
+      await _settle();
+
+      expect(notifier.hasMore, isTrue);
+      expect(notifier.state.valueOrNull?.length, 80);
+
+      await notifier.loadMore();
+
+      // 第二页 79 条（不足 80）说明已是最后一页；album-79 重复被去除。
+      expect(notifier.hasMore, isFalse);
+      final ids = notifier.state.valueOrNull!
+          .map((e) => e.albumId)
+          .toList();
+      expect(ids.length, 158);
+      expect(ids.toSet().length, ids.length);
+      expect(ids.last, 'album-157');
     });
   });
 
@@ -165,6 +241,41 @@ void main() {
       await Future.delayed(Duration.zero);
 
       expect(sub.read().valueOrNull?.length, 1);
+    });
+
+    test('uses 80 items per page and dedupes albumId', () async {
+      final repo = _AlbumFakeRepository(
+        categoryPages: {
+          1: _albums(80),
+          2: _albums(50, start: 70),
+        },
+      );
+      final container = ProviderContainer(
+        overrides: [apiRepositoryProvider.overrideWithValue(repo)],
+      );
+      addTearDown(container.dispose);
+
+      final sub = container.listen(
+        categoryProvider(const CategoryKey('doujin', 'mr')),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final notifier = container.read(
+        categoryProvider(const CategoryKey('doujin', 'mr')).notifier,
+      );
+      await _settle();
+
+      expect(notifier.hasMore, isTrue);
+      expect(sub.read().valueOrNull?.length, 80);
+
+      await notifier.loadMore();
+
+      // 第二页 50 条（不足 80）说明已是最后一页；album-70..79 重复被去除。
+      expect(notifier.hasMore, isFalse);
+      final ids = sub.read().valueOrNull!.map((e) => e.albumId).toList();
+      expect(ids.length, 120);
+      expect(ids.toSet().length, ids.length);
+      expect(ids.last, 'album-119');
     });
   });
 
@@ -250,4 +361,17 @@ void main() {
       expect(value.pageCount, 5);
     });
   });
+}
+
+/// 生成 [count] 个 albumId 为 `album-<start+i>` 的条目。
+List<AlbumItem> _albums(int count, {int start = 0}) => List.generate(
+  count,
+  (i) => AlbumItem(albumId: 'album-${start + i}', title: 'T$i', tags: const []),
+);
+
+/// 让 constructor 中未被 await 的首次加载完成。
+Future<void> _settle() async {
+  for (var i = 0; i < 5; i++) {
+    await Future<void>.delayed(Duration.zero);
+  }
 }

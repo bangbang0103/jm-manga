@@ -29,7 +29,6 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
   static const _allCategorySlugs = [
     '0',
     'hanman',
-    'hanmansfw',
     'single',
     'another',
     'short',
@@ -56,7 +55,6 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
     return switch (slug) {
       '0' => l10n.categoryAll,
       'hanman' => l10n.categoryHanman,
-      'hanmansfw' => l10n.categoryHanmanSfw,
       'single' => l10n.categorySingle,
       'another' => l10n.categoryAnother,
       'short' => l10n.categoryShort,
@@ -84,22 +82,9 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
     };
   }
 
-  List<String> get _availableCategories {
-    // 日榜/周榜的排行榜接口没有韩漫数据，TopView 模式下隐藏
-    if (_order == 'mv' && (_type == 'daily' || _type == 'weekly')) {
-      return _allCategorySlugs
-          .where((slug) => slug != 'hanman' && slug != 'hanmansfw')
-          .toList();
-    }
-    return _allCategorySlugs.toList();
-  }
-
   void _onTypeChanged(String? value) {
     if (value == null || value == _type) return;
-    setState(() {
-      _type = value;
-      _ensureValidCategory();
-    });
+    setState(() => _type = value);
   }
 
   void _onCategorySelected(String slug) {
@@ -107,17 +92,7 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
   }
 
   void _onSortSelected(String slug) {
-    setState(() {
-      _order = slug;
-      _ensureValidCategory();
-    });
-  }
-
-  void _ensureValidCategory() {
-    final availableSlugs = _availableCategories.toSet();
-    if (!availableSlugs.contains(_category)) {
-      _category = '0';
-    }
+    setState(() => _order = slug);
   }
 
   @override
@@ -157,7 +132,7 @@ class _RankingsScreenState extends ConsumerState<RankingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _CategoryChipRow(
-                  categories: _availableCategories,
+                  categories: _allCategorySlugs,
                   selected: _category,
                   onSelected: _onCategorySelected,
                 ),

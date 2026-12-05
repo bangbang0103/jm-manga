@@ -23,6 +23,17 @@ class _SmallPageNotifier extends _IntListNotifier {
   int get pageSize => 2;
 }
 
+/// 以自身数值作为去重 key 的分页 Notifier。
+class _KeyedListNotifier extends _IntListNotifier {
+  _KeyedListNotifier(super.pages);
+
+  @override
+  int get pageSize => 2;
+
+  @override
+  Object? itemKey(int item) => item;
+}
+
 void main() {
   group('PagedListNotifier', () {
     test('load fetches first page and exposes data', () async {
@@ -138,7 +149,142 @@ void main() {
       expect(notifier.state.valueOrNull, isEmpty);
       expect(notifier.hasMore, isFalse);
     });
+
+    test('merge dedupes across pages and keeps order', () async {
+      final notifier = _KeyedListNotifier({
+        1: [1, 2],
+        2: [2, 3],
+      });
+      addTearDown(notifier.dispose);
+      await notifier.load();
+
+      await notifier.loadMore();
+
+      expect(notifier.requestedPages, [1, 2]);
+      expect(notifier.state.valueOrNull, [1, 2, 3]);
+      // 新页仍有新增项，因此继续允许翻页。
+      expect(notifier.hasMore, isTrue);
+    });
+
+    test('dedupes duplicates inside the first page', () async {
+      final notifier = _KeyedListNotifier({
+        1: [1, 1, 2],
+      });
+      addTearDown(notifier.dispose);
+
+      await notifier.load();
+
+      expect(notifier.state.valueOrNull, [1, 2]);
+      // hasMore 基于原始返回条数（3 >= pageSize 2）。
+      expect(notifier.hasMore, isTrue);
+    });
+
+    test('append page made only of duplicates stops paging', () async {
+      final notifier = _KeyedListNotifier({
+        1: [1, 2],
+        2: [1, 2],
+        3: [3, 4],
+      });
+      addTearDown(notifier.dispose);
+      await notifier.load();
+
+      await notifier.loadMore();
+
+      expect(notifier.state.valueOrNull, [1, 2]);
+      expect(notifier.hasMore, isFalse);
+
+      // 已无更多数据，再次触发不应继续请求越界页。
+      await notifier.loadMore();
+      expect(notifier.requestedPages, [1, 2]);
+    });
+
+    test('loadMore is a no-op after initial load error', () async {
+      final notifier = _FlakyNotifier(failFirstLoad: true);
+      addTearDown(notifier.dispose);
+
+      await notifier.load();
+      expect(notifier.state.hasError, isTrue);
+
+      await notifier.loadMore();
+
+      expect(notifier.requestedPages, [1]);
+      expect(notifier.state.hasError, isTrue);
+    });
+
+    test('empty append page after full first page stops paging', () async {
+      final notifier = _KeyedListNotifier({
+        1: [1, 2],
+        2: const [],
+      });
+      addTearDown(notifier.dispose);
+      await notifier.load();
+      expect(notifier.hasMore, isTrue);
+
+      await notifier.loadMore();
+
+      expect(notifier.requestedPages, [1, 2]);
+      expect(notifier.state.valueOrNull, [1, 2]);
+      expect(notifier.hasMore, isFalse);
+    });
+
+    test('first page with all duplicates keeps single item', () async {
+      final notifier = _KeyedListNotifier({
+        1: [7, 7],
+      });
+      addTearDown(notifier.dispose);
+
+      await notifier.load();
+
+      expect(notifier.state.valueOrNull, [7]);
+      expect(notifier.hasMore, isTrue);
+    });
+
+    test('append failure preserves items and retries same page', () async {
+      final notifier = _FlakyNotifier(failSecondPageOnce: true);
+      addTearDown(notifier.dispose);
+      await notifier.load();
+      expect(notifier.state.valueOrNull, [1, 2]);
+
+      await notifier.loadMore();
+      expect(notifier.state.valueOrNull, [1, 2]);
+      expect(notifier.hasMore, isTrue);
+
+      await notifier.loadMore();
+      expect(notifier.requestedPages, [1, 2, 2]);
+      expect(notifier.state.valueOrNull, [1, 2, 3]);
+      expect(notifier.hasMore, isFalse);
+    });
   });
+}
+
+class _FlakyNotifier extends ListPagedNotifier<int> {
+  final bool failFirstLoad;
+  bool failSecondPageOnce;
+  final requestedPages = <int>[];
+
+  _FlakyNotifier({
+    this.failFirstLoad = false,
+    this.failSecondPageOnce = false,
+  });
+
+  @override
+  int get pageSize => 2;
+
+  @override
+  Object? itemKey(int item) => item;
+
+  @override
+  Future<List<int>> fetchPage(int page) async {
+    requestedPages.add(page);
+    if (page == 1 && failFirstLoad) {
+      throw StateError('page 1 failed');
+    }
+    if (page == 2 && failSecondPageOnce) {
+      failSecondPageOnce = false;
+      throw StateError('page 2 failed');
+    }
+    return page == 1 ? [1, 2] : [3];
+  }
 }
 
 class _FailingNotifier extends ListPagedNotifier<int> {

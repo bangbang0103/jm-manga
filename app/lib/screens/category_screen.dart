@@ -42,7 +42,6 @@ class _CategoryScreenState extends ConsumerState<CategoryScreen> {
     return switch (slug) {
       'doujin' => l10n.categoryDoujin,
       'hanman' => l10n.categoryHanman,
-      'hanmansfw' => l10n.categoryHanmanSfw,
       'meiman' => l10n.categoryMeiman,
       'short' => l10n.categoryShort,
       'single' => l10n.categorySingle,
