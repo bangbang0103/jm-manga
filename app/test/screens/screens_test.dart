@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:jm_manga/l10n/app_localizations.dart';
 import 'package:jm_manga/models/album.dart';
 import 'package:jm_manga/providers/album_providers.dart';
@@ -78,7 +79,8 @@ void main() {
           albumId: '12345',
           title: 'Unique Test Title',
           description: 'Detailed Synopsis Text',
-          author: 'Author Name',
+          author: 'Author One, Author Two',
+          authors: const ['Author One', 'Author Two'],
           tags: const [],
           episodes: const [
             {'photo_id': 'ep1', 'title': 'Chapter 1', 'index': 1},
@@ -101,21 +103,36 @@ void main() {
         expect(copied.last, 'Unique Test Title');
         expect(find.text('Copied to clipboard'), findsOneWidget);
 
+        // #albumId 统一为长按复制，单击不触发复制。
+        await tester.tap(find.text('#12345'));
+        await tester.pump();
+        expect(copied, ['Unique Test Title']);
+
+        await tester.longPress(find.text('#12345'));
+        await tester.pump();
+        expect(copied.last, '12345');
+
         await tester.longPress(find.text('Unique Test Title').last);
         await tester.pump();
         expect(copied.last, 'Unique Test Title');
 
-        await tester.longPress(find.text('Author: Author Name'));
+        await tester.longPress(find.text('Author One'));
         await tester.pump();
-        expect(copied.last, 'Author Name');
+        expect(copied.last, 'Author One');
+
+        await tester.longPress(find.text('Author Two'));
+        await tester.pump();
+        expect(copied.last, 'Author Two');
 
         await tester.longPress(find.text('Detailed Synopsis Text'));
         await tester.pump();
         expect(copied.last, 'Detailed Synopsis Text');
         expect(copied, [
           'Unique Test Title',
+          '12345',
           'Unique Test Title',
-          'Author Name',
+          'Author One',
+          'Author Two',
           'Detailed Synopsis Text',
         ]);
 
@@ -124,6 +141,63 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    testWidgets('AlbumDetailScreen tapping an author navigates to search', (
+      WidgetTester tester,
+    ) async {
+      String? pushedQuery;
+      final album = AlbumDetail(
+        albumId: '12345',
+        title: 'Unique Test Title',
+        description: '',
+        author: 'Author One, Author Two',
+        authors: const ['Author One', 'Author Two'],
+        tags: const [],
+        episodes: const [
+          {'photo_id': 'ep1', 'title': 'Chapter 1', 'index': 1},
+        ],
+      );
+
+      final router = GoRouter(
+        initialLocation: '/album/12345',
+        routes: [
+          GoRoute(
+            path: '/album/:id',
+            builder: (context, state) =>
+                AlbumDetailScreen(albumId: state.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: '/search',
+            builder: (context, state) {
+              pushedQuery = state.uri.queryParameters['q'];
+              return Scaffold(body: Text('Search:$pushedQuery'));
+            },
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            apiRepositoryProvider.overrideWithValue(FakeApiRepository()),
+            albumDetailProvider.overrideWith((ref, albumId) async => album),
+          ],
+          child: MaterialApp.router(
+            locale: const Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Author Two'));
+      await tester.pumpAndSettle();
+
+      expect(pushedQuery, 'Author Two');
+      expect(find.text('Search:Author Two'), findsOneWidget);
+    });
 
     testWidgets('AlbumDetailScreen toggles chapter sort order', (
       WidgetTester tester,

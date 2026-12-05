@@ -35,6 +35,7 @@ AlbumDetail albumDetailFromJm(
     title: album.title,
     description: album.description,
     author: album.authors.join(', '),
+    authors: album.authors,
     tags: album.tags,
     coverUrl: coverUrl,
     likes: album.likes,

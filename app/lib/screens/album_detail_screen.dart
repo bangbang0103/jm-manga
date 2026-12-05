@@ -61,6 +61,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
   Future<void> _copyText(BuildContext context, String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
+    await HapticFeedback.lightImpact();
     await Clipboard.setData(ClipboardData(text: trimmed));
     if (context.mounted) {
       TopToast.show(
@@ -69,6 +70,46 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
         type: TopToastType.success,
       );
     }
+  }
+
+  Widget _buildAuthorsSection(
+    BuildContext context,
+    AlbumDetail album,
+    ThemeData theme,
+    AppLocalizations l10n,
+  ) {
+    final labelStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final authorLinkStyle = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.primary,
+    );
+    final authors = album.authors;
+    if (authors.isEmpty) {
+      return Text(l10n.authorLabel(album.author), style: labelStyle);
+    }
+
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      runSpacing: 4,
+      children: [
+        Text(l10n.authorLabel(''), style: labelStyle),
+        for (var i = 0; i < authors.length; i++) ...[
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () => context.push(
+              '/search?q=${Uri.encodeComponent(authors[i])}',
+            ),
+            onLongPress: () => _copyText(context, authors[i]),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(authors[i], style: authorLinkStyle),
+            ),
+          ),
+          if (i < authors.length - 1) Text(', ', style: labelStyle),
+        ],
+      ],
+    );
   }
 
   void _showCover(BuildContext context, String imageUrl) {
@@ -202,7 +243,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                       ),
                       const SizedBox(width: 8),
                       GestureDetector(
-                        onTap: () => _copyText(context, album.albumId),
+                        onLongPress: () => _copyText(context, album.albumId),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 8,
@@ -261,16 +302,7 @@ class _AlbumDetailScreenState extends ConsumerState<AlbumDetailScreen>
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              GestureDetector(
-                                onLongPress: () =>
-                                    _copyText(context, album.author),
-                                child: Text(
-                                  l10n.authorLabel(album.author),
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
+                              _buildAuthorsSection(context, album, theme, l10n),
                               if (album.likes != null || album.views != null)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 8),

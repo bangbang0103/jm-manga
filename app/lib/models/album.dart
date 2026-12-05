@@ -35,6 +35,7 @@ class AlbumDetail {
   final String title;
   final String description;
   final String author;
+  final List<String> authors;
   final List<String> tags;
   final String? coverUrl;
   final String? likes;
@@ -47,13 +48,26 @@ class AlbumDetail {
     required this.title,
     required this.description,
     required this.author,
+    List<String>? authors,
     required this.tags,
     this.coverUrl,
     this.likes,
     this.views,
     required this.episodes,
     this.isFavorite = false,
-  });
+  }) : authors = (authors ?? _parseAuthors(author))
+           .map((name) => name.trim())
+           .where((name) => name.isNotEmpty)
+           .toList(growable: false);
+
+  static List<String> _parseAuthors(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const [];
+    return trimmed
+        .split(RegExp(r'\s*[,，、]\s*'))
+        .where((part) => part.isNotEmpty)
+        .toList();
+  }
 }
 
 class PhotoDetail {
